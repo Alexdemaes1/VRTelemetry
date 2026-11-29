@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XR Data Lab · Dashboard</title>
+<style>
+  :root{--bg:#0b111b;--card:#141d2b;--card2:#0f1622;--line:#253349;--ink:#eef4ff;--muted:#8d9db3;--blue:#3d9bff;--pink:#ff2d78;--ok:#5ee69a;--bad:#ff6b6b;--warn:#ffd36a;--live:#ff3b4e}
+  *{box-sizing:border-box}
+  html,body{background:var(--bg)}
+  body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;color:var(--ink);
+       background:radial-gradient(1200px 600px at 10% -10%,#16274a 0%,transparent 60%),radial-gradient(900px 500px at 110% 0%,#2a1533 0%,transparent 55%),var(--bg);min-height:100vh}
+  header{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:18px 22px 8px}
+  h1{margin:0;font-size:1.55rem;letter-spacing:.02em}
+  h1 .grad{background:linear-gradient(90deg,#7fb8ff,#ff6fa5);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .tag{font-size:.7rem;vertical-align:middle;padding:3px 8px;border-radius:999px;background:#22304a;color:#9fc7ff;margin-left:6px;letter-spacing:.06em}
+  .muted{color:var(--muted)}
+  .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .pill{font-size:.82rem;padding:6px 11px;border-radius:999px;background:#1c2840;font-weight:700;white-space:nowrap;border:1px solid #2a3a57}
+  .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+  button{font:inherit;background:#1f2c44;color:var(--ink);border:1px solid #33466a;border-radius:10px;padding:7px 12px;font-weight:700;cursor:pointer;font-size:.85rem}
+  button:hover{background:#2a3c5e}
+  .seg{display:inline-flex;background:#111a29;border:1px solid #2e3f5e;border-radius:11px;padding:3px;gap:2px}
+  .seg button{border:0;background:transparent;padding:6px 11px;border-radius:8px;color:var(--muted)}
+  .seg button.on{background:linear-gradient(135deg,#3d9bff,#7b6dff);color:#fff;box-shadow:0 2px 10px rgba(61,155,255,.35)}
+  #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,460px),1fr));gap:18px;padding:12px 22px 34px}
+  .device{background:linear-gradient(180deg,#172235,#121b29);border:1px solid var(--line);border-radius:18px;padding:14px;min-width:0;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .device.offline{opacity:.6}
+  .device.big{grid-column:1/-1}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 2px 10px}
+  .top h2{margin:0;font-size:1.4rem;letter-spacing:.03em}
+  /* ───── vista 3D ───── */
+  .view{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#f3f5f9;isolation:isolate}
+  .big .view{aspect-ratio:21/9}
+  .view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;transition:filter .4s}
+  .view::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 90px rgba(15,25,45,.28);border-radius:inherit}
+  .view:fullscreen{aspect-ratio:auto;width:100vw;height:100vh;border-radius:0}
+  .hud{position:absolute;z-index:2;display:flex;gap:6px;align-items:center}
+  .tl{top:10px;left:10px}.tr{top:10px;right:10px}.bl{bottom:10px;left:10px}.br{bottom:10px;right:10px}
+  .chip{background:rgba(12,18,30,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#fff;border-radius:999px;padding:5px 10px;font-size:.78rem;font-weight:700;letter-spacing:.04em;font-variant-numeric:tabular-nums;border:1px solid rgba(255,255,255,.08)}
+  .live i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--live);margin-right:6px;vertical-align:1px;animation:pulse 1.4s infinite}
+  .live.sim i{background:var(--warn)} .live.off i{background:#8a94a6;animation:none}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,59,78,.7)}70%{box-shadow:0 0 0 8px rgba(255,59,78,0)}100%{box-shadow:0 0 0 0 rgba(255,59,78,0)}}
+  .view .seg{background:rgba(12,18,30,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-color:rgba(255,255,255,.1)}
+  .view .seg button{color:#c9d5e6;padding:5px 10px;font-size:.78rem}
+  .iconbtn{background:rgba(12,18,30,.62);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.1);padding:5px 9px;border-radius:9px;line-height:0}
+  .iconbtn svg{width:16px;height:16px;stroke:#fff;fill:none;stroke-width:2}
+  .reticle{position:absolute;z-index:1;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid rgba(27,39,64,.35);border-radius:50%;pointer-events:none}
+  .reticle::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(27,39,64,.55)}
+  .view:not(.eyes) .reticle{display:none}
+  .nosignal{position:absolute;inset:0;z-index:1;display:none;align-items:center;justify-content:center;flex-direction:column;gap:6px;color:#fff;font-weight:800;letter-spacing:.12em;
+            background:repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 2px,transparent 2px 4px),rgba(14,20,32,.55)}
+  .nosignal small{font-weight:600;letter-spacing:.04em;opacity:.8}
+  .view.lost .nosignal{display:flex}
+  .view.lost canvas{filter:grayscale(1) blur(1px)}
+  /* ───── datos ───── */
+  .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 4px}
+  .metrics div{background:var(--card2);border-radius:10px;padding:8px 10px;border:1px solid #1d2a3f}
+  .metrics span{display:block;font-size:.68rem;color:var(--muted);font-weight:700;letter-spacing:.06em}
+  .metrics b{font-size:1.1rem;font-variant-numeric:tabular-nums}
+  table{width:100%;border-collapse:collapse;font-family:ui-monospace,Consolas,monospace;font-size:.86rem;margin-top:8px;font-variant-numeric:tabular-nums}
+  td,th{padding:5px 6px;border-bottom:1px solid #22304a;text-align:right}
+  td:first-child,th:first-child{text-align:left}
+  th{color:var(--muted);font-weight:600}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .empty{grid-column:1/-1;padding:60px 20px;text-align:center;color:var(--muted);border:1px dashed #33466a;border-radius:18px;line-height:1.6}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.8rem;color:var(--muted);margin-top:8px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:middle}
+  /* ───── modo proyección: solo las vistas ───── */
+  body.wall .metrics,body.wall table,body.wall .actions,body.wall .legend{display:none}
+  body.wall #grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,560px),1fr));gap:14px}
+  body.wall .device{padding:10px}
+  body.wall .top{margin-bottom:8px}
+  .keys{font-size:.75rem;color:var(--muted)}
+  kbd{background:#1f2c44;border:1px solid #33466a;border-radius:5px;padding:1px 5px;font-size:.72rem}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span class="grad">XR DATA LAB</span> · Dashboard <span class="tag">v4</span></h1>
+    <div class="muted">Mira por los ojos de cada gafa, en directo · reconstruido solo con telemetría</div>
+  </div>
+  <div class="controls">
+    <div class="seg" id="globalMode" title="Cambiar la vista de todas las gafas">
+      <button data-m="eyes">Ojos</button><button data-m="shoulder">Hombro</button><button data-m="drone">Dron</button>
+    </div>
+    <button id="wallBtn">Modo proyección</button>
+    <span class="pill">Gafas activas: <b id="countOn">0</b></span>
+    <span class="pill">Servidor: <span id="connectionStatus" class="warn">conectando…</span></span>
+  </div>
+</header>
+<div id="grid"><div class="empty" id="emptyState">Todavía no hay ninguna gafa conectada.<br>Abre la página principal en la Quest y pulsa «CONECTAR ESTA GAFA».<br><span class="keys">Atajos: <kbd>1</kbd> Ojos · <kbd>2</kbd> Hombro · <kbd>3</kbd> Dron · <kbd>P</kbd> modo proyección</span></div></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" } }
+</script>
+<script type="module">
+// XR DATA LAB v4 — dashboard con "vista desde la gafa".
+// No llega vídeo: la escena se RECONSTRUYE en el PC a partir de la telemetría
+// (posición + orientación de visor y mandos, ~20 paquetes/s por gafa).
+import * as THREE from 'three';
+
+const TRAIL_LIFE = 1.4, TRAIL_MAX = 220, INK_MAX = 12000, MAX_CSV = 30000;
+const SMOOTH = 14;               // suavizado entre paquetes (más alto = más pegado al dato)
+const EYE_FOV = 72;              // campo de visión vertical aproximado de una Quest
+const COLORS = { left: '#ff2d78', right: '#0a84ff' };
+const HAND = { left: new THREE.Color(COLORS.left), right: new THREE.Color(COLORS.right) };
+const BG = 0xf3f5f9;
+const MODES = ['eyes', 'shoulder', 'drone'];
+
+const grid = document.getElementById('grid');
+const statusEl = document.getElementById('connectionStatus');
+const devs = {};
+let globalMode = 'eyes';
+try { const m = localStorage.getItem('xr_dash_mode'); if (MODES.includes(m)) globalMode = m; } catch (_) {}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const f3 = (v) => (v === undefined || v === null ? '—' : Number(v).toFixed(3));
+const f2 = (v) => (v === undefined || v === null ? '—' : Number(v).toFixed(2));
+const num = (v) => typeof v === 'number' && isFinite(v);
+
+// ───────────────────────────── Render compartido ─────────────────────────────
+// Un único contexto WebGL dibuja todas las vistas y copia cada imagen a su tarjeta.
+// Así no hay límite de contextos aunque haya muchas gafas.
+const glCanvas = document.createElement('canvas');
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
+renderer.setPixelRatio(1);
+let glW = 0, glH = 0;
+function ensureGL(w, h) {
+  if (w <= glW && h <= glH) return;
+  glW = Math.max(w, glW); glH = Math.max(h, glH);
+  renderer.setSize(glW, glH, false);
+}
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(BG);
+scene.fog = new THREE.Fog(BG, 5, 30);
+scene.add(new THREE.HemisphereLight(0xffffff, 0xdfe5ee, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8); sun.position.set(2, 5, 3); scene.add(sun);
+
+// La misma sala blanca que ve la gafa
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0xfbfcfe }));
+floor.rotation.x = -Math.PI / 2; scene.add(floor);
+const bigGrid = new THREE.GridHelper(80, 80, 0xc3cddb, 0xdbe2ec); bigGrid.position.y = 0.002; scene.add(bigGrid);
+const fineGrid = new THREE.GridHelper(4, 16, 0xd3dbe6, 0xe4e9f0); fineGrid.position.y = 0.003; scene.add(fineGrid);
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.97, 1.0, 96), new THREE.MeshBasicMaterial({ color: 0x9fc7ff }));
+ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; scene.add(ring);
+
+function textPlane(lines, width, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  for (const [txt, font, color, y] of lines) { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.fillText(txt, w / 2, y); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(width, width * h / w),
+    new THREE.MeshBasicMaterial({ map: t, transparent: true, fog: false, depthWrite: false }));
+}
+const title = textPlane([
+  ['XR DATA LAB', 'bold 170px system-ui,sans-serif', '#1b2740', 180],
+  ['telemetría en tiempo real · dibuja en el aire', '56px system-ui,sans-serif', '#6a7890', 270],
+], 6, 1600, 320);
+title.position.set(0, 2.7, -7); scene.add(title);
+
+function axis(dir, color, label) {
+  const len = 0.35;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(...dir.map((v) => (v ? len : 0.008))), new THREE.MeshBasicMaterial({ color }));
+  m.position.set(...dir.map((v) => v * len / 2)); m.position.y += 0.006; scene.add(m);
+  const t = textPlane([[label, 'bold 200px system-ui', '#' + new THREE.Color(color).getHexString(), 200]], 0.12, 256, 256);
+  t.position.set(...dir.map((v) => v * (len + 0.07))); t.position.y += 0.06; scene.add(t);
+  return t;
+}
+const axisLabels = [axis([1, 0, 0], 0xe5484d, 'X'), axis([0, 1, 0], 0x30a46c, 'Y'), axis([0, 0, 1], 0x3e63dd, 'Z')];
+
+const motes = (() => {
+  const n = 260, p = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const r = 1.5 + Math.random() * 9, a = Math.random() * Math.PI * 2;
+    p[i * 3] = Math.cos(a) * r; p[i * 3 + 1] = 0.3 + Math.random() * 3.5; p[i * 3 + 2] = Math.sin(a) * r;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8fb4ff, size: 0.03, transparent: true, opacity: 0.55 }));
+  scene.add(pts); return pts;
+})();
+
+// ───────────────────────────── Cintas de luz (como en la gafa) ─────────────────────────────
+const _t = new THREE.Vector3(), _e = new THREE.Vector3(), _s = new THREE.Vector3();
+class Ribbon {
+  constructor(parent, max, color, opacity = 1) {
+    this.max = max; this.color = color; this.opacity = opacity;
+    this.pos = new Float32Array(max * 6); this.col = new Float32Array(max * 8); this.idx = new Uint16Array((max - 1) * 6);
+    const g = new THREE.BufferGeometry();
+    this.aPos = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.aCol = new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage);
+    this.aIdx = new THREE.BufferAttribute(this.idx, 1).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', this.aPos); g.setAttribute('color', this.aCol); g.setIndex(this.aIdx);
+    this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    this.mesh.frustumCulled = false;
+    parent.add(this.mesh);
+  }
+  build(all, eye, alphaFn, widthFn) {
+    const start = Math.max(0, all.length - this.max), n = all.length - start;
+    const P = this.pos, C = this.col, I = this.idx, { r, g, b } = this.color;
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const pt = all[start + i], p = pt.p;
+      const brk = i === 0 || pt.brk;
+      const prev = !brk ? all[start + i - 1].p : p;
+      const next = i < n - 1 && !all[start + i + 1].brk ? all[start + i + 1].p : p;
+      _t.subVectors(next, prev); _e.subVectors(eye, p); _s.crossVectors(_t, _e);
+      const len = _s.length();
+      if (len > 1e-9) _s.multiplyScalar(widthFn(pt) / len); else _s.set(0, 0, 0);
+      const o = i * 6;
+      P[o] = p.x + _s.x; P[o + 1] = p.y + _s.y; P[o + 2] = p.z + _s.z;
+      P[o + 3] = p.x - _s.x; P[o + 4] = p.y - _s.y; P[o + 5] = p.z - _s.z;
+      const a = alphaFn(pt) * this.opacity, c = i * 8;
+      C[c] = C[c + 4] = r; C[c + 1] = C[c + 5] = g; C[c + 2] = C[c + 6] = b; C[c + 3] = C[c + 7] = a;
+      if (!brk) { const v = i * 2; I[k++] = v - 2; I[k++] = v - 1; I[k++] = v; I[k++] = v - 1; I[k++] = v + 1; I[k++] = v; }
+    }
+    this.mesh.geometry.setDrawRange(0, k);
+    for (const [attr, count] of [[this.aPos, n * 6], [this.aCol, n * 8], [this.aIdx, k]]) {
+      attr.clearUpdateRanges(); attr.addUpdateRange(0, Math.max(count, 1)); attr.needsUpdate = true;
+    }
+  }
+}
+
+// ───────────────────────────── Avatar de cada gafa ─────────────────────────────
+const shellMat = new THREE.MeshStandardMaterial({ color: 0x2b3447, roughness: 0.45 });
+const visorMat = new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.35 });
+const glassMat = new THREE.MeshStandardMaterial({ color: 0x141c2c, roughness: 0.15, metalness: 0.3 });
+const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1b2740, transparent: true, opacity: 0.12, depthWrite: false });
+
+function makeHeadset(group) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.105, 0.09), visorMat); g.add(body);
+  const front = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.09, 0.012), glassMat); front.position.z = -0.05; g.add(front);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.008, 0.004), new THREE.MeshBasicMaterial({ color: 0x3d9bff }));
+  strip.position.set(0, 0.022, -0.058); g.add(strip);
+  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.009, 8, 40, Math.PI), shellMat);
+  strap.rotation.x = Math.PI / 2; strap.rotation.z = Math.PI; strap.position.z = 0.03; g.add(strap);
+  // Pirámide del campo de visión: lo que está mirando
+  const d = 0.55, hh = Math.tan(THREE.MathUtils.degToRad(EYE_FOV / 2)) * d, ww = hh * 1.35;
+  const c = [[-ww, hh], [ww, hh], [ww, -hh], [-ww, -hh]].map(([x, y]) => new THREE.Vector3(x, y, -d));
+  const pts = [];
+  for (let i = 0; i < 4; i++) { pts.push(new THREE.Vector3(0, 0, -0.06), c[i], c[i], c[(i + 1) % 4]); }
+  const fr = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineBasicMaterial({ color: 0x3d9bff, transparent: true, opacity: 0.35, fog: false }));
+  g.add(fr);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(ww * 2, hh * 2),
+    new THREE.MeshBasicMaterial({ color: 0x3d9bff, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  plane.position.z = -d; g.add(plane);
+  group.add(g);
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.16, 32), shadowMat);
+  shadow.rotation.x = -Math.PI / 2; group.add(shadow);
+  return { g, shadow };
+}
+
+function makeHand(group, side) {
+  const color = HAND[side];
+  const body = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.07, 4, 12), shellMat);
+  shell.rotation.x = Math.PI / 2; shell.position.z = 0.02; body.add(shell);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.005, 8, 32), new THREE.MeshBasicMaterial({ color }));
+  band.position.z = -0.03; body.add(band);
+  group.add(body);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 16, 12), new THREE.MeshBasicMaterial({ color }));
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.028, 16, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false }));
+  tip.add(glow); group.add(tip);
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.035, 24), shadowMat);
+  shadow.rotation.x = -Math.PI / 2; group.add(shadow);
+  return {
+    side, body, tip, glow, shadow,
+    halo: new Ribbon(group, TRAIL_MAX, color, 0.16),
+    trailRib: new Ribbon(group, TRAIL_MAX, color, 0.9),
+    inkRib: new Ribbon(group, INK_MAX, color.clone().multiplyScalar(0.8), 1),
+    active: false, fresh: true, trigger: 0,
+    tp: new THREE.Vector3(), tq: new THREE.Quaternion(), ttip: new THREE.Vector3(),   // objetivo (último paquete)
+    p: new THREE.Vector3(), q: new THREE.Quaternion(), tipPos: new THREE.Vector3(),    // mostrado (suavizado)
+    trail: [], strokes: [], inking: false, inkFlat: [], inkDirty: true, lastInkEye: new THREE.Vector3(1e9, 0, 0),
+  };
+}
+
+// ───────────────────────────── Tarjetas ─────────────────────────────
+const ICON_FS = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+function makeCard(id) {
+  const el = document.createElement('div');
+  el.className = 'device';
+  el.innerHTML = `
+    <div class="top"><h2>${esc(id)}</h2><span class="pill status"></span></div>
+    <div class="view">
+      <canvas></canvas><div class="reticle"></div>
+      <div class="nosignal">SIN SEÑAL<small class="ns-why"></small></div>
+      <div class="hud tl"><span class="chip live"><i></i><span class="live-t">EN DIRECTO</span></span><span class="chip">${esc(id)}</span></div>
+      <div class="hud tr"><span class="chip h-rtt">— ms</span><span class="chip h-hz">— /s</span></div>
+      <div class="hud bl seg mode"><button data-m="eyes">Ojos</button><button data-m="shoulder">Hombro</button><button data-m="drone">Dron</button></div>
+      <div class="hud br"><button class="iconbtn" data-a="fs" title="Pantalla completa">${ICON_FS}</button></div>
+    </div>
+    <div class="metrics">
+      <div><span>PAQUETES/S</span><b class="m-hz">—</b></div>
+      <div><span>LATENCIA</span><b class="m-rtt">—</b></div>
+      <div><span>FPS GAFA</span><b class="m-fps">—</b></div>
+      <div><span>RECIBIDOS</span><b class="m-n">0</b></div>
+    </div>
+    <div class="legend"><span><i class="dot" style="background:${COLORS.left}"></i>mando izq.</span><span><i class="dot" style="background:${COLORS.right}"></i>mando der.</span><span>estela fina = movimiento · trazo = tinta (gatillo)</span></div>
+    <table><thead><tr><th></th><th>X</th><th>Y</th><th>Z</th><th>Gatillo</th><th>Vel. m/s</th></tr></thead><tbody></tbody></table>
+    <div class="actions">
+      <button data-a="big">Ampliar</button><button data-a="clear">Limpiar dibujo</button>
+      <button data-a="csv">Descargar CSV</button><span class="muted csvinfo" style="align-self:center"></span>
+    </div>`;
+  grid.appendChild(el);
+  const group = new THREE.Group(); scene.add(group);
+  const cam = new THREE.PerspectiveCamera(EYE_FOV, 16 / 9, 0.03, 100);
+  cam.position.set(0, 1.6, 1.5);
+  const view = el.querySelector('.view'), canvas = view.querySelector('canvas');
+  const d = {
+    id, el, view, canvas, ctx: canvas.getContext('2d'), group, cam, mode: globalMode,
+    state: null, lastArrival: 0, rows: [], clears: { left: null, right: null },
+    head: { has: false, fresh: true, tp: new THREE.Vector3(0, 1.6, 0), tq: new THREE.Quaternion(), p: new THREE.Vector3(0, 1.6, 0), q: new THREE.Quaternion() },
+    avatar: makeHeadset(group),
+    hands: { left: makeHand(group, 'left'), right: makeHand(group, 'right') },
+    camPos: new THREE.Vector3(0, 1.8, 1.6), camLook: new THREE.Vector3(0, 1.3, -0.5), camFresh: true,
+  };
+  el.querySelectorAll('.mode button').forEach((b) => (b.onclick = () => setMode(d, b.dataset.m)));
+  el.querySelector('[data-a=fs]').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else view.requestFullscreen?.().catch(() => {});
+  };
+  el.querySelector('[data-a=big]').onclick = (e) => { el.classList.toggle('big'); e.target.textContent = el.classList.contains('big') ? 'Reducir' : 'Ampliar'; };
+  el.querySelector('[data-a=clear]').onclick = () => { for (const h of Object.values(d.hands)) clearInk(h); };
+  el.querySelector('[data-a=csv]').onclick = () => downloadCsv(d);
+  devs[id] = d;
+  setMode(d, globalMode);
+  return d;
+}
+
+function setMode(d, m) {
+  d.mode = m; d.camFresh = true;
+  d.view.classList.toggle('eyes', m === 'eyes');
+  d.el.querySelectorAll('.mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+}
+function setGlobalMode(m) {
+  globalMode = m;
+  try { localStorage.setItem('xr_dash_mode', m); } catch (_) {}
+  document.querySelectorAll('#globalMode button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+  Object.values(devs).forEach((d) => setMode(d, m));
+}
+document.querySelectorAll('#globalMode button').forEach((b) => (b.onclick = () => setGlobalMode(b.dataset.m)));
+const wallBtn = document.getElementById('wallBtn');
+function toggleWall() { const on = document.body.classList.toggle('wall'); wallBtn.textContent = on ? 'Ver datos' : 'Modo proyección'; }
+wallBtn.onclick = toggleWall;
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key >= '1' && e.key <= '3') setGlobalMode(MODES[+e.key - 1]);
+  if (e.key === 'p' || e.key === 'P') toggleWall();
+});
+setGlobalMode(globalMode);
+
+function clearInk(h) { h.strokes.length = 0; h.inking = false; h.inkDirty = true; }
+
+// ───────────────────────────── Datos que llegan ─────────────────────────────
+function ingest(dev) {
+  const d = devs[dev.device_id] || makeCard(dev.device_id);
+  d.state = dev; d.lastArrival = performance.now();
+  const h = dev.head;
+  if (h && num(h.x) && num(h.qw)) {
+    d.head.tp.set(h.x, h.y, h.z); d.head.tq.set(h.qx, h.qy, h.qz, h.qw).normalize(); d.head.has = true;
+  }
+  const clears = (dev.stats && dev.stats.clears) || {};
+  for (const side of ['left', 'right']) {
+    const H = d.hands[side];
+    if (d.clears[side] !== null && clears[side] !== undefined && clears[side] !== d.clears[side]) clearInk(H);
+    if (clears[side] !== undefined) d.clears[side] = clears[side];
+    const c = (dev.controllers || {})[side];
+    if (!c || !dev.connected || !num(c.x)) { if (H.active) H.fresh = true; H.active = false; H.inking = false; continue; }
+    H.active = true; H.trigger = num(c.trigger) ? c.trigger : 0;
+    H.tp.set(c.x, c.y, c.z);
+    if (num(c.qw)) H.tq.set(c.qx, c.qy, c.qz, c.qw).normalize();
+    H.ttip.set(c.tx ?? c.x, c.ty ?? c.y, c.tz ?? c.z);
+    // tinta: se reconstruye con las muestras que llegan (y luego se suaviza)
+    if (c.ink) {
+      if (!H.inking) H.strokes.push([]);
+      const s = H.strokes[H.strokes.length - 1];
+      const last = s[s.length - 1];
+      if (!last || last.distanceToSquared(H.ttip) > 4e-6) { s.push(H.ttip.clone()); H.inkDirty = true; }
+      let total = H.strokes.reduce((a, st) => a + st.length, 0);
+      while (total * 4 > INK_MAX && H.strokes.length > 1) total -= H.strokes.shift().length;
+    }
+    H.inking = !!c.ink;
+  }
+  if (dev.connected && (h || Object.keys(dev.controllers || {}).length)) {
+    const row = [new Date().toISOString(), dev.device_id, dev.message_number];
+    row.push(...(h ? [h.x, h.y, h.z, h.qx, h.qy, h.qz, h.qw] : Array(7).fill('')));
+    for (const side of ['left', 'right']) {
+      const c = (dev.controllers || {})[side];
+      row.push(...(c ? [c.x, c.y, c.z, c.qx, c.qy, c.qz, c.qw, c.tx, c.ty, c.tz, c.trigger, c.squeeze, c.ink ? 1 : 0] : Array(13).fill('')));
+    }
+    d.rows.push(row);
+    if (d.rows.length > MAX_CSV) d.rows.shift();
+  }
+  updateCard(d);
+}
+
+function liveState(d) {
+  const s = d.state;
+  if (!s || !s.connected) return 'off';
+  if (performance.now() - d.lastArrival > 3000) return 'stale';
+  return (s.stats || {}).mode === 'sim' ? 'sim' : 'xr';
+}
+
+function updateCard(d) {
+  const s = d.state, st = s.stats || {}, ls = liveState(d);
+  const pill = d.el.querySelector('.status');
+  pill.textContent = { off: '● DESCONECTADA', stale: '● SIN DATOS', sim: '● SIMULADOR', xr: '● EN VR' }[ls] + (s.duplicate ? ' · ID DUPLICADO' : '');
+  pill.className = 'pill status ' + ({ off: 'bad', stale: 'warn', sim: 'warn', xr: 'ok' }[ls]);
+  d.el.classList.toggle('offline', ls === 'off');
+  d.view.classList.toggle('lost', ls === 'off' || ls === 'stale');
+  d.view.querySelector('.ns-why').textContent = ls === 'off' ? 'la gafa se ha desconectado' : 'no llegan datos desde hace unos segundos';
+  const live = d.view.querySelector('.live');
+  live.className = 'chip live ' + (ls === 'sim' ? 'sim' : ls === 'xr' ? '' : 'off');
+  d.view.querySelector('.live-t').textContent = ls === 'sim' ? 'SIMULADOR' : ls === 'xr' ? 'EN DIRECTO' : 'PAUSA';
+  const rtt = st.rtt == null ? '—' : st.rtt + ' ms';
+  d.view.querySelector('.h-rtt').textContent = rtt;
+  d.view.querySelector('.h-hz').textContent = (s.connected ? s.server_hz : '—') + ' /s';
+  d.el.querySelector('.m-hz').textContent = s.connected ? s.server_hz : '—';
+  d.el.querySelector('.m-rtt').textContent = rtt;
+  d.el.querySelector('.m-fps').textContent = st.fps ?? '—';
+  d.el.querySelector('.m-n').textContent = s.message_number || 0;
+  d.el.querySelector('.csvinfo').textContent = `${d.rows.length} muestras`;
+  const c = s.controllers || {};
+  const row = (name, o, color) => `<tr><td style="color:${color}">${name}</td><td>${f3(o && (o.tx ?? o.x))}</td><td>${f3(o && (o.ty ?? o.y))}</td><td>${f3(o && (o.tz ?? o.z))}</td><td>${o && o.trigger !== undefined ? f2(o.trigger) : '—'}</td><td>${o && o.speed !== undefined ? f2(o.speed) : '—'}</td></tr>`;
+  d.el.querySelector('tbody').innerHTML = row('VISOR', s.head, '#eef4ff') + row('IZQ.', c.left, COLORS.left) + row('DER.', c.right, COLORS.right);
+}
+setInterval(() => {
+  let on = 0;
+  for (const d of Object.values(devs)) if (d.state) { updateCard(d); if (['xr', 'sim'].includes(liveState(d))) on++; }
+  document.getElementById('countOn').textContent = on;
+}, 500);
+
+function downloadCsv(d) {
+  const head = ['iso_time', 'device_id', 'msg', 'head_x', 'head_y', 'head_z', 'head_qx', 'head_qy', 'head_qz', 'head_qw'];
+  for (const s of ['left', 'right']) head.push(...['x', 'y', 'z', 'qx', 'qy', 'qz', 'qw', 'tip_x', 'tip_y', 'tip_z', 'trigger', 'grip', 'ink'].map((k) => `${s}_${k}`));
+  const lines = [head.join(',')].concat(d.rows.map((r) => r.map((v) => (typeof v === 'number' ? +v.toFixed(5) : v)).join(',')));
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `xr_${d.id}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ───────────────────────────── Animación ─────────────────────────────
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _want = new THREE.Vector3(), _look = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+function stepDevice(d, now, dt) {
+  const k = 1 - Math.exp(-dt * SMOOTH);
+  const H = d.head;
+  if (H.has) {
+    if (H.fresh || H.p.distanceToSquared(H.tp) > 1) { H.p.copy(H.tp); H.q.copy(H.tq); H.fresh = false; }
+    else { H.p.lerp(H.tp, k); H.q.slerp(H.tq, k); }
+  }
+  const av = d.avatar;
+  av.g.position.copy(H.p); av.g.quaternion.copy(H.q);
+  av.shadow.position.set(H.p.x, 0.005, H.p.z);
+  const sim = d.state && (d.state.stats || {}).mode === 'sim';
+  for (const h of Object.values(d.hands)) {
+    if (h.active) {
+      if (h.fresh) { h.p.copy(h.tp); h.q.copy(h.tq); h.tipPos.copy(h.ttip); h.fresh = false; }
+      else { h.p.lerp(h.tp, k); h.q.slerp(h.tq, k); h.tipPos.lerp(h.ttip, k); }
+      h.body.position.copy(h.p); h.body.quaternion.copy(h.q);
+      h.tip.position.copy(h.tipPos); h.glow.scale.setScalar(1 + h.trigger * 0.8);
+      h.shadow.position.set(h.tipPos.x, 0.005, h.tipPos.z);
+      const last = h.trail[h.trail.length - 1];
+      if (!last || last.p.distanceTo(h.tipPos) > 0.0015) h.trail.push({ p: h.tipPos.clone(), t: now, brk: false });
+    }
+    h.body.visible = h.active && !sim;
+    h.tip.visible = h.shadow.visible = h.active;
+    while (h.trail.length && (now - h.trail[0].t > TRAIL_LIFE || h.trail.length > TRAIL_MAX)) h.trail.shift();
+    if (h.inkDirty) {
+      h.inkFlat = [];
+      for (const st of h.strokes) {
+        const pts = st.length > 2 ? new THREE.CatmullRomCurve3(st, false, 'centripetal').getPoints((st.length - 1) * 4) : st;
+        pts.forEach((p, i) => h.inkFlat.push({ p, brk: i === 0 }));
+      }
+      h.lastInkEye.set(1e9, 0, 0);
+    }
+  }
+
+  // Cámara según el modo
+  const c = d.cam;
+  _fwd.set(0, 0, -1).applyQuaternion(H.q); _fwd.y = 0;
+  if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, -1);
+  _fwd.normalize(); _right.crossVectors(_fwd, UP);
+  if (d.mode === 'eyes') {
+    c.position.copy(H.p); c.quaternion.copy(H.q);
+    if (c.fov !== EYE_FOV) { c.fov = EYE_FOV; c.updateProjectionMatrix(); }
+  } else {
+    if (d.mode === 'shoulder') {
+      _want.copy(H.p).addScaledVector(_fwd, -1.25).addScaledVector(_right, 0.32); _want.y += 0.45;
+      _look.copy(H.p).addScaledVector(_fwd, 0.9); _look.y -= 0.25;
+    } else { // dron: vista desde arriba, siempre con el norte del mapa en la misma dirección
+      _want.set(H.p.x, H.p.y + 2.6, H.p.z + 2.2);
+      _look.set(H.p.x, 0.7, H.p.z - 0.3);
+    }
+    const kc = d.camFresh ? 1 : 1 - Math.exp(-dt * 4);
+    d.camPos.lerp(_want, kc); d.camLook.lerp(_look, kc); d.camFresh = false;
+    c.position.copy(d.camPos); c.lookAt(d.camLook);
+    const fov = d.mode === 'drone' ? 50 : 60;
+    if (c.fov !== fov) { c.fov = fov; c.updateProjectionMatrix(); }
+  }
+  av.g.visible = av.shadow.visible = d.mode !== 'eyes' && H.has;
+}
+
+function renderDevice(d, now) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(2, Math.min(2560, Math.round(d.canvas.clientWidth * dpr)));
+  const h = Math.max(2, Math.min(1440, Math.round(d.canvas.clientHeight * dpr)));
+  if (d.canvas.width !== w || d.canvas.height !== h) { d.canvas.width = w; d.canvas.height = h; }
+  ensureGL(w, h);
+  if (Math.abs(d.cam.aspect - w / h) > 1e-3) { d.cam.aspect = w / h; d.cam.updateProjectionMatrix(); }
+  for (const o of Object.values(devs)) o.group.visible = o === d;
+  const eye = d.cam.position;
+  for (const hnd of Object.values(d.hands)) {
+    const fade = (pt) => Math.pow(Math.max(0, 1 - (now - pt.t) / TRAIL_LIFE), 1.4);
+    hnd.trailRib.build(hnd.trail, eye, fade, (pt) => 0.004 + 0.009 * fade(pt));
+    hnd.halo.build(hnd.trail, eye, fade, (pt) => 0.006 + 0.03 * fade(pt));
+    if (hnd.inkDirty || hnd.lastInkEye.distanceToSquared(eye) > 0.0004) {
+      hnd.inkRib.build(hnd.inkFlat, eye, () => 1, () => (d.mode === 'eyes' ? 0.0055 : 0.008));
+      hnd.lastInkEye.copy(eye); hnd.inkDirty = false;
+    }
+  }
+  axisLabels.forEach((l) => l.lookAt(eye));
+  renderer.setViewport(0, glH - h, w, h);
+  renderer.setScissor(0, glH - h, w, h);
+  renderer.setScissorTest(true);
+  renderer.render(scene, d.cam);
+  d.ctx.drawImage(glCanvas, 0, 0, w, h, 0, 0, w, h);
+}
+
+function visible(d) {
+  if (document.fullscreenElement && document.fullscreenElement !== d.view) return false;
+  const r = d.view.getBoundingClientRect();
+  return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+}
+
+let last = performance.now() / 1000;
+function frame(t) {
+  const now = t / 1000, dt = Math.min(0.1, Math.max(0, now - last)); last = now;
+  motes.rotation.y = now * 0.012;
+  for (const d of Object.values(devs)) stepDevice(d, now, dt);
+  for (const d of Object.values(devs)) if (visible(d)) renderDevice(d, now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ───────────────────────────── Conexión con el servidor ─────────────────────────────
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/dashboard-ws`);
+  ws.onopen = () => { statusEl.textContent = 'CONECTADO'; statusEl.className = 'ok'; };
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+    const list = m.type === 'snapshot' ? Object.values(m.devices || {}) : m.type === 'device_update' ? [m.device] : [];
+    if (list.length) { const empty = document.getElementById('emptyState'); if (empty) empty.remove(); }
+    list.forEach(ingest);
+  };
+  ws.onclose = () => { statusEl.textContent = 'RECONECTANDO…'; statusEl.className = 'bad'; setTimeout(connect, 1500); };
+  ws.onerror = () => { statusEl.textContent = 'ERROR'; statusEl.className = 'bad'; };
+}
+connect();
+window.xrDash = { devs, scene, setGlobalMode }; // para curiosear desde la consola
+</script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XR Data Lab</title>
+<style>
+  :root{--bg:#eef2f7;--card:#fff;--ink:#162033;--muted:#5d6b80;--line:#d7deea;--blue:#0a84ff;--pink:#ff2d78;--ok:#12a150;--bad:#d93636;--warn:#c98a00}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+  main{max-width:980px;margin:auto;padding:20px 16px 40px}
+  h1{margin:0;font-size:2rem;letter-spacing:.02em}
+  .sub{color:var(--muted);margin:.25rem 0 1rem}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}.warn{color:var(--warn);font-weight:700}
+  button,input{font-size:1.1rem;padding:14px 18px;border-radius:12px}
+  button{border:0;cursor:pointer;font-weight:700;background:#dfe6f1;color:var(--ink)}
+  button.primary{background:var(--blue);color:#fff}
+  button.vr{background:linear-gradient(90deg,var(--blue),var(--pink));color:#fff;font-size:1.3rem;padding:18px 26px}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  input{border:1px solid var(--line);width:150px;text-transform:uppercase}
+  #preview{width:100%;height:380px;border-radius:12px;display:block;background:#f4f6fa;touch-action:none;cursor:crosshair}
+  .stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .stat div{background:#f5f7fb;border-radius:10px;padding:10px}
+  .stat b{display:block;font-size:1.25rem}
+  .help li{margin:.3rem 0}
+  kbd{background:#eef1f6;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.9em}
+  a{color:var(--blue)}
+  .hint{color:var(--muted);font-size:.92rem}
+</style>
+</head>
+<body>
+<main>
+  <h1>XR DATA LAB</h1>
+  <p class="sub">Meta Quest → WebXR → nube (Render) → dashboard en tiempo real</p>
+
+  <div class="card">
+    <h2 style="margin-top:0">1 · Identifica esta gafa</h2>
+    <div class="row">
+      <input id="deviceId" value="Q01" maxlength="20" aria-label="Identificador de la gafa">
+      <button id="connectButton" class="primary">CONECTAR ESTA GAFA</button>
+      <span>Activa: <strong id="activeDevice">—</strong></span>
+    </div>
+    <p class="hint">Usa Q01, Q02, Q03… (solo letras, números, guion). Cada gafa con un identificador distinto.</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">2 · Entra en la sala</h2>
+    <div class="row">
+      <button id="vrButton" class="vr" disabled>ENTRAR EN VR</button>
+      <span>WebXR: <span id="xrStatus" class="warn">comprobando…</span></span>
+    </div>
+    <div class="stat" style="margin-top:14px">
+      <div>Conexión<b id="wsStatus" class="warn">SIN CONECTAR</b></div>
+      <div>Paquetes confirmados<b id="acks">0</b></div>
+      <div>Latencia (ida y vuelta)<b id="rtt">—</b></div>
+      <div>Envío<b id="hz">—</b></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Vista previa / simulador</h2>
+    <canvas id="preview"></canvas>
+    <p class="hint">Sin gafas también funciona: dibuja con el ratón o el dedo (mantén pulsado para dejar tinta). Si estás conectado, el simulador envía datos como si fuera el mando derecho, así puedes probar el dashboard sin Quest. Tecla <kbd>C</kbd> borra.</p>
+  </div>
+
+  <div class="card help">
+    <h2 style="margin-top:0">Controles dentro de VR</h2>
+    <ul>
+      <li><b>Mover el mando</b>: deja una estela de luz que se desvanece.</li>
+      <li><b>Gatillo</b> (dedo índice) mantenido: dibuja con tinta que se queda en el aire. Escribe una A, una B, una O…</li>
+      <li><b>A / X</b>: borra la tinta de ese mando.</li>
+      <li><b>B / Y</b>: muestra u oculta el panel de telemetría.</li>
+    </ul>
+    <p>Dashboard del profesor (abrir en el PC): <a href="/dashboard" target="_blank">/dashboard</a></p>
+  </div>
+</main>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" } }
+</script>
+<script type="module" src="/static/xr.js"></script>
+<script>
+  // Si la librería 3D no carga (sin internet / CDN bloqueado) lo decimos claramente.
+  setTimeout(function () {
+    if (!window.__xrReady) {
+      var el = document.getElementById('xrStatus');
+      el.textContent = 'no se pudo cargar la escena 3D (¿hay internet?)'; el.className = 'bad';
+    }
+  }, 8000);
+</script>
+</body>
+</html>
