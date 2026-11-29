@@ -3,8 +3,8 @@
 Meta Quest → WebXR → WebSocket → FastAPI en Render → dashboard/grabadora en los portátiles.
 
 Los alumnos dibujan números en el aire con el mando, los clasifican en una botonera 0–9 y la app
-registra la telemetría continua (visor + mandos) con **eventos** intercalados. Con esos datos crudos
-construyen un ETL y dos datasets (posiciones en el tiempo por número / desplazamientos dx, dy, dz).
+registra la telemetría continua (visor + mandos) con **eventos** intercalados. El explorador
+reconstruye los números etiquetados y exporta dos CSV para el entrenamiento.
 
 ## ⏳ Pendiente de verificar (mañana, con las Quest)
 Estado al 29/11/2026: desplegado en Render y probado **solo en el simulador del PC** (entorno, dibujo,
@@ -36,15 +36,107 @@ botonera con teclas 0–9, eventos y grabación CSV OK). Falta probarlo con gafa
 **Opcional** (si hay tiempo): poner `static/jumpscares/house.png` y `static/img/poster_mj_et.jpg`
 (sin ellas salen imágenes genéricas; la app funciona igual).
 
-## Una app, dos páginas
+## Páginas del laboratorio
 | Dónde | URL | Qué hace |
 |---|---|---|
 | Gafa (Quest Browser) | `https://<app>.onrender.com/` | Escribe el ID (Q01, Q02…), **CONECTAR**, **ENTRAR EN VR**. Envía datos. |
 | Portátil de cada grupo | `https://<app>.onrender.com/dashboard?gafa=Q03` | Ve en 3D lo que hace esa gafa y **graba sus CSV**. |
 | Portátil del profe | `https://<app>.onrender.com/dashboard` | Ve todas las gafas y las graba todas (respaldo). |
+| Explorador de datasets | `https://<app>.onrender.com/demo` | Reproduce ejemplos y capturas del servidor, revisa etiquetas y descarga los dos CSV. |
+| Procesar CSV | `https://<app>.onrender.com/procesar-csv` | Importa los CSV crudos del dashboard y genera los dos datasets. |
 
-Render solo reenvía: no guarda muestras. **Quien graba es la pestaña del dashboard**, así que debe
-quedarse abierta (y el portátil sin suspender).
+El servidor archiva los eventos y las muestras tomadas al dibujar en `.recordings/packets.jsonl`.
+El explorador puede recuperarlas tras reiniciar el proceso si el archivo sigue en disco. Define
+`XR_RECORDINGS_DIR` si usas un volumen persistente. El servicio gratuito de Render tiene un
+sistema de archivos efímero. Para conservar los datos allí, guarda los CSV del dashboard en el
+portátil y luego impórtalos en **Procesar CSV**. La grabación de CSV crudos requiere que la
+pestaña del dashboard esté abierta y el portátil activo.
+
+## Demo y exportación
+
+1. Abre [la demo local](http://127.0.0.1:8000/demo). **Ejemplo** carga 12 dibujos simulados con las
+   10 cifras, trazos múltiples, etiquetas repetidas y correcciones.
+2. Selecciona un dibujo. Cambia el plano XY, XZ o YZ y usa el control de reproducción para recorrer
+   sus muestras. El gráfico temporal muestra X, Y y Z.
+3. Para ver tus capturas, abre la app en las gafas o usa el simulador, conecta con un ID, dibuja
+   y pulsa un número. En la demo elige **Capturas** y pulsa **Actualizar**.
+4. Descarga **posiciones.csv** y **desplazamientos.csv** del origen seleccionado.
+
+## Procesar los CSV grabados
+
+1. En el dashboard pulsa **Guardar ahora** para guardar también el último tramo de la grabación.
+2. Abre [Procesar CSV](http://127.0.0.1:8000/procesar-csv). Selecciona juntas todas las partes
+   `xr_…_parteNNN.csv` que quieras transformar. Un dibujo puede empezar en una parte y
+   recibir la etiqueta en la siguiente.
+3. Revisa los trazos, la etiqueta final, las correcciones y la vista previa de los datasets.
+   Descarga **posiciones.csv** y **desplazamientos.csv**. Cada descarga incluye todos los dibujos
+   etiquetados de los archivos seleccionados.
+
+La página envía los archivos al servidor de XR Data Lab para procesarlos. Esas filas no se
+añaden al archivo de capturas del servidor.
+
+### Cómo se transforman los datos en crudo
+
+1. **Lectura y orden.** El importador lee CSV separados por comas con cabecera
+   `device_id, seq, t_device, events` y toma `left_tip_x/y/z`, `right_tip_x/y/z` y sus
+   columnas `*_ink` como muestras de las dos manos. La columna `events` contiene una lista
+   JSON, o se trata como lista vacía si la celda está en blanco. Las filas de todas las partes se
+   ordenan por `server_time`, con `iso_time` como respaldo. Las filas sin ambas marcas se
+   procesan al final, en orden de nombre de fichero y de fila. La hora de llegada ordena la
+   lectura y el reloj de la gafa, `t_device`, sitúa cada muestra.
+2. **Sesiones y reenvíos.** Se procesa cada par `device_id` + `session_id` por separado.
+   En los CSV antiguos sin sesión explícita, se infiere una sesión `legacy-N` por gafa cuando
+   `seq` retrocede o se repite y, a la vez, vuelve a 1 o retrocede `t_device`. En esos archivos,
+   una fila con el mismo `device_id`, `seq` y `t_device` se asigna a la sesión en la que ya
+   apareció. Dentro de cada sesión se conserva la primera aparición de cada paquete `seq`
+   y de cada evento `n` para que las partes solapadas y los reenvíos se procesen una sola vez.
+   Los eventos de un paquete se leen en el orden de la lista `events`.
+3. **Reconstrucción del trazo.** `stroke_start` abre un trazo de la mano indicada y
+   `stroke_end` lo cierra. Los puntos intermedios se toman de la punta de esa mano mientras
+   la columna `*_ink` está activa. En los extremos se usa `tip` y la hora `t` del evento
+   cuando están disponibles. Si falta `t`, se usa `t_device`. En las capturas antiguas,
+   el extremo puede venir de la posición del mismo paquete si queda a 50 ms o menos del
+   evento, este es la última transición de esa mano en el paquete y el estado de `ink`
+   coincide con el inicio o final. Si se ha añadido un punto de inicio a 50 ms o menos del
+   tiempo del paquete, se omite la muestra de esa mano que lo acompaña. Cada trazo conserva
+   las posiciones finitas originales, con sus tiempos de captura en orden estrictamente
+   creciente.
+4. **Clasificación.** El evento `label` recoge la cifra elegida en la botonera o con el teclado
+   del simulador. Esa elección manual asigna la clase a todos los trazos con muestras pendientes,
+   incluso si se hicieron con manos distintas. En una grabación antigua, si la etiqueta precede a los cierres
+   de trazo en el mismo paquete, esos cierres se aplican antes de clasificar. El identificador
+   `drawing_id` se forma con la gafa, la sesión y el evento de inicio del primer trazo conservado.
+   Se usa el ordinal del trazo si falta el número del evento.
+5. **Duplicados, correcciones y descartes.** Tras etiquetar, otra pulsación de la misma cifra
+   se contabiliza como duplicada. Una cifra distinta actualiza la etiqueta del mismo dibujo y
+   queda en el historial de la vista previa. Iniciar otro trazo o borrar manualmente cierra ese
+   periodo de corrección. Al etiquetar un nuevo dibujo se crea otro ejemplo, aunque la cifra
+   sea la misma. Solo se aplican pulsaciones a un dibujo con muestras pendientes o cuyo
+   periodo de corrección siga abierto.
+   El borrado A/X descarta los trazos pendientes de esa mano. **Borrar**
+   en la botonera y **C** en el simulador descartan el dibujo pendiente completo. El borrado
+   automático tras etiquetar, `clear` con `reason=label`, conserva el dibujo y permite
+   corregirlo. El cierre con `lost=true` descarta el trazo que perdió seguimiento.
+   Los CSV contienen trazos con muestras de dibujos etiquetados.
+
+### Qué incluye cada dataset
+
+Ambos CSV incluyen `drawing_id, device_id, session_id, label, stroke, hand, sample, t_ms`.
+`label` es la última cifra válida del dibujo. `stroke` y `sample` empiezan en 0.
+`t_ms` mide desde la primera muestra conservada de todo el dibujo, incluso al cambiar de trazo.
+Las filas se apilan por dibujo, orden de inicio del trazo y orden de muestra.
+Los CSV conservan la frecuencia de muestreo original y las coordenadas en metros.
+
+- **posiciones.csv** añade `x, y, z` en metros y conserva una fila por punto.
+- **desplazamientos.csv** añade `dx, dy, dz` en metros. Para cada muestra se resta el punto
+  anterior del mismo trazo, con el tiempo e índice de la muestra de llegada. La primera muestra
+  de cada trazo solo aparece en **posiciones.csv**.
+
+Por ejemplo, si un trazo empieza en `(0.10, 0.20, -0.40)` a los 1000 ms del reloj de la gafa
+y sigue en `(0.13, 0.18, -0.40)` a los 1016 ms, **posiciones.csv** tiene dos filas con
+`t_ms=0` y `t_ms=16`. **desplazamientos.csv** tiene una fila con `sample=1`, `t_ms=16`
+y `(dx, dy, dz) = (0.03, -0.02, 0)`. Si hay otro trazo, las diferencias empiezan de nuevo
+al llegar a su segunda muestra.
 
 ## Dentro de VR
 1. **Gatillo** mantenido: dibuja un número (la pizarra con cuadrícula es solo referencia).
@@ -58,28 +150,34 @@ Simulador (sin gafas, en `/`): ratón para dibujar, clic en la botonera o teclas
 clasificar, `C` borra, `R` radio, `J` susto.
 
 ## Datos que se envían
-Paquete (20/s en reposo, **60/s mientras se dibuja**; se fuerza un envío en cuanto hay un evento):
+Se envían unos 20 paquetes/s en reposo y **60/s mientras se dibuja**. Los eventos fuerzan el
+siguiente envío. Esta es la parte de un paquete que se usa para reconstruir el dibujo.
+
 ```json
-{ "t": 151045.1, "seq": 102,
-  "head": {"x","y","z","qx","qy","qz","qw"},
-  "controllers": {"right": {"x","y","z","qx","qy","qz","qw","tx","ty","tz","trigger","squeeze","ink","speed"}},
-  "events": [{"type": "stroke_start", "n": 5, "t": 151045.1, "hand": "right"}],
-  "objs": {"board": {...}, "keypad": {...}, "radio": {...}},
-  "stats": {"mode","fps","hz","rtt","clears","labels","radio"} }
+{
+  "session_id": "e820f503b6a54161bc86bfec9bf533c9",
+  "t": 151045.1,
+  "seq": 102,
+  "controllers": {"right": {"tx": 0.10, "ty": 0.20, "tz": -0.40, "ink": true}},
+  "events": [
+    {"type": "stroke_start", "n": 5, "t": 151045.1, "hand": "right", "tip": {"x": 0.10, "y": 0.20, "z": -0.40}}
+  ]
+}
 ```
 `t` = reloj de la gafa en ms · `seq` = contador de paquetes (huecos = paquetes perdidos) ·
 `x..qw` = pose del mando (grip) · `tx,ty,tz` = punta del pincel (lo que se dibuja).
 
 Eventos (`type`): `stroke_start`, `stroke_end` (gatillo), `label` (`label`: "0"–"9"),
 `clear` (`reason`: label / keypad / button / keyboard), `grab` / `release` (`obj`), `music`, `jumpscare`.
-`n` es un contador propio de eventos. **No hay id de dibujo**: segmentar es parte del trabajo.
+`n` es un contador propio de eventos. Cada página envía un `session_id` que se mantiene al
+reconectar. La exportación asigna un `drawing_id` a cada dibujo que se reconstruye.
 
 ## CSV que graba el dashboard
 Un fichero por gafa y por trozo: `xr_Q03_2026-11-30_09-15_parte001.csv`, `…parte002.csv`, …
 (cada 10 min por defecto; botón **Guardar ahora**). Con **Elegir carpeta** (Chrome/Edge) se escriben
 directamente en una carpeta; si no, van a Descargas (el navegador pedirá permitir descargas múltiples).
 
-Columnas: `iso_time, server_time, device_id, seq, t_device, head_x…head_qw,
+Columnas: `iso_time, server_time, device_id, session_id, seq, t_device, head_x…head_qw,
 left_x…left_qw, left_tip_x/y/z, left_trigger, left_grip, left_ink, right_… , events`
 (`events` = JSON entre comillas, vacío en la mayoría de filas).
 
@@ -95,7 +193,9 @@ Copia de seguridad de los eventos en el servidor (en memoria, se pierde si Rende
 ## Archivos
 | Archivo | Para qué |
 |---|---|
-| `main.py` | Servidor FastAPI (repetidor; dashboards filtrados por gafa; copia de eventos) |
+| `main.py` + `recordings.py` | Servidor FastAPI y archivo de eventos y muestras |
+| `datasets.py` | Reconstrucción de los dibujos y exportación de los dos CSV |
+| `demo.html` + `static/demo.js` | Explorador de trazos y procesador de CSV |
 | `index.html` + `static/xr.js` | Página de la gafa y escena WebXR |
 | `static/room.js` | Sala, carteles, pizarra, botonera y radio (compartido con el dashboard) |
 | `static/audio.js` | Radio lo-fi generada con Web Audio y grito del jumpscare |
@@ -104,11 +204,13 @@ Copia de seguridad de los eventos en el servidor (en memoria, se pierde si Rende
 | `docs/` | Contexto del proyecto e informe para los profes |
 
 ## Probar en local
-```bash
-python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
-.venv/Scripts/python -m uvicorn main:app --reload --port 8000
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
 ```
-Abre http://localhost:8000 (simulador) y http://localhost:8000/dashboard?gafa=Q01.
+Abre [el explorador](http://127.0.0.1:8000/demo), [el procesador de CSV](http://127.0.0.1:8000/procesar-csv),
+[el simulador](http://127.0.0.1:8000/) o [el dashboard de Q01](http://127.0.0.1:8000/dashboard?gafa=Q01).
 WebXR en la Quest necesita HTTPS: en las gafas usa la URL de Render.
 
 ## Render
