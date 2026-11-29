@@ -1,43 +1,87 @@
-# XR DATA LAB v4
+# XR DATA LAB v5 — números escritos en el aire
 
-Meta Quest → WebXR → WebSocket → FastAPI en Render (capa gratuita) → dashboard en el PC.
+Meta Quest → WebXR → WebSocket → FastAPI en Render → dashboard/grabadora en los portátiles.
 
-## Novedad de la v4: «vista desde la gafa» en el dashboard
-El dashboard ya no muestra un plano 2D: **reconstruye en 3D lo que ve cada persona**, en directo.
-No se transmite vídeo. Con la posición y la orientación del visor y de los mandos (~20 paquetes/s, lo mismo que en la v3) el PC vuelve a dibujar la misma sala blanca, las estelas y la tinta.
+Los alumnos dibujan números en el aire con el mando, los clasifican en una botonera 0–9 y la app
+registra la telemetría continua (visor + mandos) con **eventos** intercalados. Con esos datos crudos
+construyen un ETL y dos datasets (posiciones en el tiempo por número / desplazamientos dx, dy, dz).
 
-- **Tres cámaras por gafa:**
-  - **Ojos**: lo que ve la persona, con una retícula en el centro de su mirada.
-  - **Hombro**: cámara detrás de la persona, con el avatar del visor, los mandos y la pirámide de su campo de visión.
-  - **Dron**: vista desde arriba de la zona de juego (el anillo es el círculo de 1 m alrededor del origen).
-- **Modo proyección**: oculta tablas y métricas y deja solo el mosaico de vistas, pensado para el proyector del aula.
-- **Pantalla completa** por gafa (botón en la esquina de cada vista).
-- Superposición «EN DIRECTO / SIMULADOR / PAUSA», latencia y paquetes por segundo sobre cada vista; «SIN SEÑAL» si la gafa deja de enviar datos.
-- Movimiento suavizado entre paquetes y trazos de tinta redondeados (curvas Catmull-Rom).
-- Un único contexto WebGL dibuja todas las vistas, así que aguanta muchas gafas a la vez.
-- Atajos de teclado: `1` Ojos · `2` Hombro · `3` Dron · `P` modo proyección.
-- Se mantienen la tabla de posiciones, *Limpiar dibujo*, *Ampliar* y *Descargar CSV*.
+## Una app, dos páginas
+| Dónde | URL | Qué hace |
+|---|---|---|
+| Gafa (Quest Browser) | `https://<app>.onrender.com/` | Escribe el ID (Q01, Q02…), **CONECTAR**, **ENTRAR EN VR**. Envía datos. |
+| Portátil de cada grupo | `https://<app>.onrender.com/dashboard?gafa=Q03` | Ve en 3D lo que hace esa gafa y **graba sus CSV**. |
+| Portátil del profe | `https://<app>.onrender.com/dashboard` | Ve todas las gafas y las graba todas (respaldo). |
 
-Limitación: es una recreación, no vídeo. Se ve exactamente la escena de la app, pero no el paso-a-través de la cámara ni los menús del sistema de Meta. Si el dashboard se abre a mitad de sesión, no aparece la tinta que se dibujó antes.
+Render solo reenvía: no guarda muestras. **Quien graba es la pestaña del dashboard**, así que debe
+quedarse abierta (y el portátil sin suspender).
 
-**No hay cambios en la gafa ni en el servidor**: solo cambia `dashboard.html` (y el título de `main.py`).
+## Dentro de VR
+1. **Gatillo** mantenido: dibuja un número (la pizarra con cuadrícula es solo referencia).
+2. Suelta, **apunta a la botonera** (a tu derecha) y pulsa con el gatillo el número que has escrito.
+   La tinta se borra sola. Un número puede tener varios trazos: clasifica al terminarlo.
+3. **Grip**: coge y mueve la pizarra, la botonera o la radio (la radio cae al suelo al soltarla).
+4. **Radio**: apúntala + gatillo = siguiente emisora (OFF → 3 emisoras lo-fi → tus mp3).
+5. **A/X** borra la tinta de ese mando · **B/Y** oculta el panel · **joystick (pulsarlo)**: mejor no.
+
+Simulador (sin gafas, en `/`): ratón para dibujar, clic en la botonera o teclas `0`–`9` para
+clasificar, `C` borra, `R` radio, `J` susto.
+
+## Datos que se envían
+Paquete (20/s en reposo, **60/s mientras se dibuja**; se fuerza un envío en cuanto hay un evento):
+```json
+{ "t": 151045.1, "seq": 102,
+  "head": {"x","y","z","qx","qy","qz","qw"},
+  "controllers": {"right": {"x","y","z","qx","qy","qz","qw","tx","ty","tz","trigger","squeeze","ink","speed"}},
+  "events": [{"type": "stroke_start", "n": 5, "t": 151045.1, "hand": "right"}],
+  "objs": {"board": {...}, "keypad": {...}, "radio": {...}},
+  "stats": {"mode","fps","hz","rtt","clears","labels","radio"} }
+```
+`t` = reloj de la gafa en ms · `seq` = contador de paquetes (huecos = paquetes perdidos) ·
+`x..qw` = pose del mando (grip) · `tx,ty,tz` = punta del pincel (lo que se dibuja).
+
+Eventos (`type`): `stroke_start`, `stroke_end` (gatillo), `label` (`label`: "0"–"9"),
+`clear` (`reason`: label / keypad / button / keyboard), `grab` / `release` (`obj`), `music`, `jumpscare`.
+`n` es un contador propio de eventos. **No hay id de dibujo**: segmentar es parte del trabajo.
+
+## CSV que graba el dashboard
+Un fichero por gafa y por trozo: `xr_Q03_2026-11-30_09-15_parte001.csv`, `…parte002.csv`, …
+(cada 10 min por defecto; botón **Guardar ahora**). Con **Elegir carpeta** (Chrome/Edge) se escriben
+directamente en una carpeta; si no, van a Descargas (el navegador pedirá permitir descargas múltiples).
+
+Columnas: `iso_time, server_time, device_id, seq, t_device, head_x…head_qw,
+left_x…left_qw, left_tip_x/y/z, left_trigger, left_grip, left_ink, right_… , events`
+(`events` = JSON entre comillas, vacío en la mayoría de filas).
+
+Copia de seguridad de los eventos en el servidor (en memoria, se pierde si Render reinicia):
+`GET /events/Q03`.
+
+## Personalizar
+- **Jumpscare**: `static/jumpscares/house.png` (+ otras imágenes o sonidos, listados en `manifest.json`).
+  Si no hay imagen, sale una cara generada por código.
+- **Música**: `.mp3` libres de derechos en `static/music/` y en `manifest.json` → `{"tracks": ["x.mp3"]}`.
+- **Póster lejano**: `static/img/poster_mj_et.jpg` (está detrás del usuario, a ~25 m, por el hueco de la pared).
 
 ## Archivos
 | Archivo | Para qué |
 |---|---|
-| `main.py` | Servidor FastAPI (solo reenvía datos; guarda el último estado en memoria) |
-| `index.html` + `static/xr.js` | Página de la gafa y escena 3D (three.js desde CDN) |
-| `dashboard.html` | Panel del profesor en `/dashboard` |
+| `main.py` | Servidor FastAPI (repetidor; dashboards filtrados por gafa; copia de eventos) |
+| `index.html` + `static/xr.js` | Página de la gafa y escena WebXR |
+| `static/room.js` | Sala, carteles, pizarra, botonera y radio (compartido con el dashboard) |
+| `static/audio.js` | Radio lo-fi generada con Web Audio y grito del jumpscare |
+| `dashboard.html` | Vista 3D + grabadora CSV |
 | `requirements.txt`, `render.yaml` | Dependencias y configuración de Render |
+| `docs/` | Contexto del proyecto e informe para los profes |
 
 ## Probar en local
 ```bash
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
+.venv/Scripts/python -m uvicorn main:app --reload --port 8000
 ```
-Abre http://localhost:8000 (simulador) y http://localhost:8000/dashboard.
-WebXR en la Quest necesita HTTPS, así que en las gafas usa la URL de Render.
+Abre http://localhost:8000 (simulador) y http://localhost:8000/dashboard?gafa=Q01.
+WebXR en la Quest necesita HTTPS: en las gafas usa la URL de Render.
 
 ## Render
-Build: `pip install -r requirements.txt` · Start: `uvicorn main:app --host 0.0.0.0 --port $PORT`
-Para actualizar el servicio actual (`quest-webxr-poc`) basta con sustituir `dashboard.html` (y `main.py`) en el repositorio desde el que despliega.
+Build: `pip install -r requirements.txt` · Start: `uvicorn main:app --host 0.0.0.0 --port $PORT`.
+Apunta el servicio a este repositorio (rama `main`). Ojo: la capa gratuita se duerme tras un rato sin
+tráfico; abre la URL unos minutos antes de empezar.
