@@ -6,6 +6,36 @@ Los alumnos dibujan números en el aire con el mando, los clasifican en una boto
 registra la telemetría continua (visor + mandos) con **eventos** intercalados. Con esos datos crudos
 construyen un ETL y dos datasets (posiciones en el tiempo por número / desplazamientos dx, dy, dz).
 
+## ⏳ Pendiente de verificar (mañana, con las Quest)
+Estado al 29/11/2026: desplegado en Render y probado **solo en el simulador del PC** (entorno, dibujo,
+botonera con teclas 0–9, eventos y grabación CSV OK). Falta probarlo con gafas reales:
+
+**Antes de empezar**
+- [ ] Abrir la URL de Render 5 min antes (la capa gratuita se duerme y tarda ~1 min en despertar).
+- [ ] Desde el otro PC no hay que instalar nada: solo Chrome/Edge y la URL.
+
+**En la Quest** (navegador de las gafas → URL → ID `Q01` → CONECTAR → ENTRAR EN VR)
+- [ ] Se ven la pizarra (delante), la botonera 0–9 (a la derecha) y el panel (a la izquierda).
+- [ ] **Radio**: está **en el suelo, a la izquierda, un poco por delante** (en el simulador del PC casi no
+      se ve porque queda fuera de cuadro). Apuntarla + gatillo → suena la música; grip → cogerla y soltarla.
+- [ ] Gatillo dibuja en el aire; al apuntar a la botonera aparece el rayo y el gatillo pulsa (no dibuja).
+- [ ] Al pulsar un número: destello «N ✓», se borra la tinta y sube el contador.
+- [ ] Grip mueve la pizarra y la botonera.
+- [ ] **Jumpscare**: pulsar el joystick (hundirlo). Comprobar imagen, grito y vibración.
+      En el simulador del PC se prueba con la tecla `J` (hay que hacer clic antes en la vista para activar el sonido).
+- [ ] A/X borra, B/Y oculta el panel.
+- [ ] El panel marca ~60 paquetes/s mientras se dibuja y ~20/s en reposo.
+
+**Grabación**
+- [ ] `/dashboard?gafa=Q01` en un portátil: se ve la gafa, salen los eventos y el contador de etiquetas.
+- [ ] «Elegir carpeta» → con «guardar cada 1 min» aparece `xr_Q01_..._parte001.csv` en la carpeta.
+- [ ] `/dashboard` (profesor) a la vez: también ve y graba la Q01.
+- [ ] Varias gafas a la vez (Q01, Q02…) sin que se mezclen sus datos.
+- [ ] Abrir un CSV y comprobar que la columna `events` tiene `stroke_start`, `stroke_end` y `label`.
+
+**Opcional** (si hay tiempo): poner `static/jumpscares/house.png` y `static/img/poster_mj_et.jpg`
+(sin ellas salen imágenes genéricas; la app funciona igual).
+
 ## Una app, dos páginas
 | Dónde | URL | Qué hace |
 |---|---|---|
