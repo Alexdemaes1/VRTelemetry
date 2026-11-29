@@ -1,19 +1,24 @@
-// XR DATA LAB v3 — cliente de la gafa (y simulador de escritorio).
-// Sala blanca "infinita" + estelas de luz + tinta en el aire + panel de telemetría.
-// Todo el render ocurre en la propia Quest: el servidor solo recibe ~20 paquetes/s.
+// XR DATA LAB v5 — cliente de la gafa (y simulador de escritorio).
+// Sala + estelas + tinta en el aire + pizarra de referencia + botonera 0-9 para clasificar
+// + radio lo-fi + panel de telemetría. Todo el render ocurre en la Quest: el servidor solo
+// recibe paquetes (20/s en reposo, 60/s mientras se dibuja) con EVENTOS intercalados.
 import * as THREE from 'three';
+import { buildRoom, makeBoard, makeKeypad, makeRadio, DEFAULT_POSES, RADIO_HALF_H, canvasTexture } from './room.js';
+import { AudioKit } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
-const SEND_MS = 50;            // 20 paquetes por segundo hacia la nube
+const SEND_IDLE_MS = 50;       // 20 paquetes/s en reposo
+const SEND_DRAW_MS = 1000 / 60; // 60 paquetes/s mientras algún gatillo dibuja
 const TRAIL_LIFE = 1.4;        // segundos que tarda en desvanecerse la estela
 const TRAIL_MAX = 260;         // puntos máximos de la estela por mando
 const INK_MAX = 6000;          // puntos máximos de tinta por mando (luego se borra lo más antiguo)
+const RAY_MAX = 4;             // alcance del rayo para pulsar botones / coger objetos (m)
 const ID_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const HAND_COLORS = { right: new THREE.Color('#0a84ff'), left: new THREE.Color('#ff2d78') };
-const BG = 0xf3f5f9;
+const r5 = (v) => Math.round(v * 1e5) / 1e5;
 
 // ───────────────────────────── Red (WebSocket) ─────────────────────────────
-const net = { socket: null, id: '', want: false, acks: 0, rtt: null, sentTimes: [], retry: null };
+const net = { socket: null, id: '', want: false, acks: 0, rtt: null, sentTimes: [], retry: null, seq: 0 };
 
 function setStatus(text, cls) { const el = $('wsStatus'); el.textContent = text; el.className = cls; }
 
@@ -52,13 +57,23 @@ function connectDevice() {
 
 function sendPacket(packet) {
   const ws = net.socket;
-  if (!ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 65536) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 65536) return false;
   ws.send(JSON.stringify(packet));
   const now = performance.now();
   net.sentTimes.push(now);
   while (net.sentTimes.length && now - net.sentTimes[0] > 1000) net.sentTimes.shift();
+  return true;
 }
 const sendHz = () => net.sentTimes.length;
+
+// ───────────────────────────── Eventos ─────────────────────────────
+// Se acumulan en una cola y viajan dentro del siguiente paquete (que se envía al momento).
+const evq = [];
+let evSeq = 0;
+function emit(type, extra = {}) {
+  evq.push({ type, n: ++evSeq, t: Math.round(performance.now() * 10) / 10, ...extra });
+  if (evq.length > 500) evq.shift();
+}
 
 // ───────────────────────────── Escena ─────────────────────────────
 const canvas = $('preview');
@@ -69,65 +84,25 @@ renderer.xr.setReferenceSpaceType('local-floor');
 if (renderer.xr.setFoveation) renderer.xr.setFoveation(0.5);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(BG);
-scene.fog = new THREE.Fog(BG, 5, 30);
-
+const room = buildRoom(scene);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.03, 100);
 camera.position.set(0, 1.55, 0.9);
 camera.lookAt(0, 1.3, -0.7);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0xdfe5ee, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(2, 5, 3); scene.add(sun);
+const audio = new AudioKit();
 
-// Suelo blanco que se funde con el horizonte (niebla) → sensación de sala infinita
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0xfbfcfe }));
-floor.rotation.x = -Math.PI / 2; scene.add(floor);
-const grid = new THREE.GridHelper(80, 80, 0xc3cddb, 0xdbe2ec); grid.position.y = 0.002; scene.add(grid);
-const fineGrid = new THREE.GridHelper(4, 16, 0xd3dbe6, 0xe4e9f0); fineGrid.position.y = 0.003; scene.add(fineGrid);
-const ring = new THREE.Mesh(new THREE.RingGeometry(0.97, 1.0, 96), new THREE.MeshBasicMaterial({ color: 0x9fc7ff }));
-ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; scene.add(ring);
-
-function textTexture(lines, w = 1024, h = 256) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const ctx = c.getContext('2d');
-  for (const [txt, font, color, y] of lines) { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.fillText(txt, w / 2, y); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+// Objetos con los que se interactúa
+const board = makeBoard();
+const keypad = makeKeypad();
+const radio = makeRadio();
+const objects = { board, keypad: keypad.group, radio: radio.group };
+for (const [k, o] of Object.entries(objects)) {
+  const p = DEFAULT_POSES[k]; o.position.set(...p.p); o.rotation.y = p.yaw; scene.add(o);
 }
-function textPlane(lines, width, w, h) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(width, width * h / w),
-    new THREE.MeshBasicMaterial({ map: textTexture(lines, w, h), transparent: true, fog: false, depthWrite: false }));
-  return m;
-}
-
-// Título flotando a lo lejos
-const title = textPlane([
-  ['XR DATA LAB', 'bold 170px system-ui,sans-serif', '#1b2740', 180],
-  ['telemetría en tiempo real · dibuja en el aire', '56px system-ui,sans-serif', '#6a7890', 270],
-], 6, 1600, 320);
-title.position.set(0, 2.7, -7); scene.add(title);
-
-// Ejes del sistema de coordenadas en el origen (lo que miden los datos)
-function axis(dir, color, label) {
-  const len = 0.35;
-  const m = new THREE.Mesh(new THREE.BoxGeometry(...dir.map((v) => (v ? len : 0.008))), new THREE.MeshBasicMaterial({ color }));
-  m.position.set(...dir.map((v) => v * len / 2)); m.position.y += 0.006; scene.add(m);
-  const t = textPlane([[label, 'bold 200px system-ui', '#' + new THREE.Color(color).getHexString(), 200]], 0.12, 256, 256);
-  t.position.set(...dir.map((v) => v * (len + 0.07))); t.position.y += 0.06; scene.add(t);
-  return t;
-}
-const axisLabels = [axis([1, 0, 0], 0xe5484d, 'X'), axis([0, 1, 0], 0x30a46c, 'Y'), axis([0, 0, 1], 0x3e63dd, 'Z')];
-
-// Partículas suaves flotando: dan profundidad a la sala vacía (coste casi nulo)
-{
-  const n = 260, p = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const r = 1.5 + Math.random() * 9, a = Math.random() * Math.PI * 2;
-    p[i * 3] = Math.cos(a) * r; p[i * 3 + 1] = 0.3 + Math.random() * 3.5; p[i * 3 + 2] = Math.sin(a) * r;
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-  var motes = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8fb4ff, size: 0.03, transparent: true, opacity: 0.55 }));
-  scene.add(motes);
-}
+audio.onchange = (on, name) => radio.setState(on, name);
+const radioPhys = { vy: 0 };
+const labelCounts = Object.fromEntries([...'0123456789'].map((k) => [k, 0]));
+let labelTotal = 0;
 
 // ───────────────────────────── Cintas de luz ─────────────────────────────
 // Una "cinta" es una tira de triángulos que siempre mira hacia los ojos.
@@ -196,29 +171,170 @@ function makeHand(name) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.035, 24),
     new THREE.MeshBasicMaterial({ color: 0x1b2740, transparent: true, opacity: 0.12, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
+  // Rayo láser (solo se ve al apuntar a algo con lo que se puede interactuar)
+  const laser = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85 }));
+  laser.visible = false; scene.add(laser);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), new THREE.MeshBasicMaterial({ color }));
+  dot.visible = false; scene.add(dot);
 
   return {
-    name, color, body, tip, glow, shadow,
+    name, color, body, tip, glow, shadow, laser, dot,
     halo: new Ribbon(TRAIL_MAX, color, 0.16),
     trailRib: new Ribbon(TRAIL_MAX, color, 0.9),
     inkRib: new Ribbon(INK_MAX, color.clone().multiplyScalar(0.8), 1),
     trail: [], ink: [], inkDirty: true, inking: false,
     active: false, data: null, tipPos: new THREE.Vector3(), lastTip: null, speed: 0,
-    trigger: 0, squeeze: 0, prev4: false, prev5: false, clears: 0, source: null,
+    trigger: 0, squeeze: 0, prev3: false, prev4: false, prev5: false, trigDown: false, sqDown: false, busy: false,
+    clears: 0, source: null,
+    rayO: new THREE.Vector3(), rayD: new THREE.Vector3(0, 0, -1), rayOk: false, hover: null,
+    gripM: new THREE.Matrix4(), grab: null,
   };
 }
 const hands = { left: makeHand('left'), right: makeHand('right') };
 
-function clearInk(h) { h.ink.length = 0; h.inkDirty = true; h.clears++; }
+function clearInk(h) {
+  if (h.inking) { h.inking = false; emit('stroke_end', { hand: h.name }); }
+  h.ink.length = 0; h.inkDirty = true; h.clears++;
+}
+function clearAll(reason, hand) {
+  for (const h of Object.values(hands)) clearInk(h);
+  emit('clear', { hand, reason });
+}
 function pulse(h, intensity, ms) {
   try { const a = h.source && h.source.gamepad && h.source.gamepad.hapticActuators; if (a && a[0]) a[0].pulse(intensity, ms); } catch (_) {}
 }
 
-function updateHandInput(h, now, trigger, squeeze, b4, b5) {
+// ───────────────────────────── Botonera y radio ─────────────────────────────
+function pressKey(b, hand) {
+  const now = performance.now() / 1000;
+  keypad.press(b, now);
+  if (b.key === 'BORRAR') { clearAll('keypad', hand); return; }
+  labelCounts[b.key]++; labelTotal++;
+  emit('label', { label: b.key, hand });
+  clearAll('label', hand);
+  keypad.setHeader(labelTotal);
+}
+function radioClick(hand) {
+  audio.init(); audio.nextStation();
+  emit('music', { hand, station: audio.stationName });
+}
+
+// Objetivos del rayo: para el gatillo (botones, radio) y para el grip (pizarra, botonera, radio)
+const trigTargets = [...keypad.buttons.map((b) => b.mesh), ...radio.group.userData.hit];
+const gripTargets = [...board.userData.hit, ...keypad.group.userData.hit, ...radio.group.userData.hit];
+const raycaster = new THREE.Raycaster(); raycaster.far = RAY_MAX;
+function ownerOf(mesh) {
+  let o = mesh; while (o && !o.userData.kind) o = o.parent;
+  return o;
+}
+function castRay(h, targets) {
+  raycaster.set(h.rayO, h.rayD);
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  return hit ? { mesh: hit.object, point: hit.point, dist: hit.distance, obj: ownerOf(hit.object) } : null;
+}
+const _box = new THREE.Box3(), _m = new THREE.Matrix4(), _q2 = new THREE.Quaternion(), _v2 = new THREE.Vector3(), _sc = new THREE.Vector3();
+
+function tryGrab(h) {
+  // 1) cerca de la punta del mando  2) si no, lo que señale el rayo
+  let obj = null;
+  for (const o of Object.values(objects)) { _box.setFromObject(o).expandByScalar(0.05); if (_box.containsPoint(h.tipPos)) { obj = o; break; } }
+  if (!obj && h.rayOk) { const hit = castRay(h, gripTargets); if (hit) obj = hit.obj; }
+  if (!obj) return;
+  for (const o of Object.values(hands)) if (o !== h && o.grab && o.grab.obj === obj) o.grab = null;
+  obj.updateMatrixWorld();
+  h.grab = { obj, offset: new THREE.Matrix4().copy(h.gripM).invert().multiply(obj.matrixWorld) };
+  if (obj === radio.group) radioPhys.vy = 0;
+  emit('grab', { hand: h.name, obj: obj.userData.kind });
+  pulse(h, 0.4, 40);
+}
+function releaseGrab(h) {
+  if (!h.grab) return;
+  emit('release', { hand: h.name, obj: h.grab.obj.userData.kind });
+  h.grab = null;
+}
+function followGrab(h) {
+  const g = h.grab; if (!g) return;
+  _m.multiplyMatrices(h.gripM, g.offset).decompose(_v2, _q2, _sc);
+  g.obj.position.copy(_v2);
+  if (g.obj === radio.group) g.obj.quaternion.copy(_q2);
+  else { // pizarra y botonera: siempre verticales y mirando hacia ti
+    g.obj.rotation.set(0, Math.atan2(head.pos.x - _v2.x, head.pos.z - _v2.z), 0);
+  }
+}
+
+// ───────────────────────────── Jumpscare ─────────────────────────────
+const scare = (() => {
+  const imgs = [], sounds = [];
+  const loader = new THREE.TextureLoader();
+  const addImg = (url) => loader.load(url, (t) => { t.colorSpace = THREE.SRGBColorSpace; imgs.push(t); }, undefined, () => {});
+  fetch('/static/jumpscares/manifest.json').then((r) => (r.ok ? r.json() : null)).then((m) => {
+    const list = (m && Array.isArray(m.images) ? m.images : ['house.png']);
+    list.forEach((f) => addImg('/static/jumpscares/' + encodeURIComponent(f)));
+    if (m && Array.isArray(m.sounds)) m.sounds.forEach((f) => sounds.push('/static/jumpscares/' + encodeURIComponent(f)));
+  }).catch(() => addImg('/static/jumpscares/house.png'));
+  const fallback = [0, 1, 2].map((v) => canvasTexture(512, 512, (ctx) => drawFace(ctx, v)));
+  const bg = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ color: 0x220000, depthTest: false, transparent: true, opacity: 0.92, fog: false }));
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }));
+  bg.renderOrder = 998; face.renderOrder = 999; bg.visible = face.visible = false;
+  scene.add(bg, face);
+  let t0 = -10, last = -10;
+  function trigger(now) {
+    if (now - last < 2) return; last = t0 = now;
+    const pool = imgs.length ? imgs : fallback;
+    const tex = pool[Math.floor(Math.random() * pool.length)];
+    face.material.map = tex; face.material.needsUpdate = true;
+    const img = tex.image; const ar = img && img.width ? img.width / img.height : 1;
+    face.scale.set(ar >= 1 ? 1 : ar, ar >= 1 ? 1 / ar : 1, 1);
+    audio.init(); audio.scream(sounds.length && Math.random() < 0.5 ? sounds[Math.floor(Math.random() * sounds.length)] : null);
+    for (const h of Object.values(hands)) pulse(h, 1.0, 600);
+    emit('jumpscare');
+  }
+  function update(now) {
+    const a = now - t0, on = a >= 0 && a < 1.35;
+    bg.visible = face.visible = on;
+    if (!on) return;
+    _fwd.set(0, 0, -1).applyQuaternion(head.quat);
+    const z = 0.55 - Math.min(1, a / 0.09) * 0.2;
+    face.position.copy(head.pos).addScaledVector(_fwd, z);
+    bg.position.copy(head.pos).addScaledVector(_fwd, z + 0.05);
+    face.quaternion.copy(head.quat); bg.quaternion.copy(head.quat);
+    const shake = a < 0.9 ? 0.012 : 0.004;
+    face.position.x += (Math.random() - 0.5) * shake; face.position.y += (Math.random() - 0.5) * shake;
+    face.material.opacity = bg.material.opacity = a > 1.1 ? (1.35 - a) / 0.25 : 1;
+  }
+  return { trigger, update };
+})();
+function drawFace(ctx, v) {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 512, 512);
+  const g = ctx.createRadialGradient(256, 230, 40, 256, 250, 260); g.addColorStop(0, ['#e9e3d0', '#d6d9c4', '#e2cfc9'][v]); g.addColorStop(1, '#2a1a12');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(256, 260, 175 + v * 10, 235, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#000';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(256 + s * 72, 200, 48, 62 + v * 8, s * 0.3, 0, 7); ctx.fill(); }
+  ctx.fillStyle = '#ff1a1a'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(256 + s * 72, 206, 9, 0, 7); ctx.fill(); }
+  ctx.fillStyle = '#100'; ctx.beginPath(); ctx.ellipse(256, 375, 85 - v * 10, 95, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#fff'; for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(256 + i * 22 - 9, 290); ctx.lineTo(256 + i * 22 + 9, 290); ctx.lineTo(256 + i * 22, 330); ctx.fill(); }
+  ctx.strokeStyle = 'rgba(120,0,0,.8)'; ctx.lineWidth = 6;
+  for (let i = 0; i < 6; i++) { ctx.beginPath(); ctx.moveTo(220 + i * 15, 465); ctx.lineTo(215 + i * 15 + Math.random() * 10, 512); ctx.stroke(); }
+}
+
+// ───────────────────────────── Entrada de cada mando ─────────────────────────────
+function updateHandInput(h, trigger, squeeze, b3, b4, b5) {
   h.trigger = trigger; h.squeeze = squeeze;
-  // Gatillo con histéresis para empezar/terminar un trazo de tinta
-  if (!h.inking && trigger > 0.55) { h.inking = true; h.ink.push({ p: h.tipPos.clone(), brk: true }); h.inkDirty = true; pulse(h, 0.25, 25); }
-  else if (h.inking && trigger < 0.35) h.inking = false;
+  // Qué hay delante del rayo (para resaltar botones y saber qué hará el gatillo)
+  h.hover = h.rayOk && !h.grab ? castRay(h, trigTargets) : null;
+  const gripHover = h.rayOk && !h.hover && !h.grab ? castRay(h, gripTargets) : null;
+
+  // Gatillo con histéresis: pulsar botón / radio, o empezar/terminar un trazo de tinta
+  if (!h.trigDown && trigger > 0.55) {
+    h.trigDown = true;
+    if (h.hover && h.hover.mesh.userData.button) { pressKey(h.hover.mesh.userData.button, h.name); h.busy = true; pulse(h, 0.5, 40); }
+    else if (h.hover && h.hover.obj === radio.group) { radioClick(h.name); h.busy = true; pulse(h, 0.3, 30); }
+    else { h.inking = true; h.ink.push({ p: h.tipPos.clone(), brk: true }); h.inkDirty = true; emit('stroke_start', { hand: h.name }); pulse(h, 0.25, 25); }
+  } else if (h.trigDown && trigger < 0.35) {
+    h.trigDown = false; h.busy = false;
+    if (h.inking) { h.inking = false; emit('stroke_end', { hand: h.name }); }
+  }
   if (h.inking) {
     const last = h.ink[h.ink.length - 1];
     if (!last || last.p.distanceTo(h.tipPos) > 0.003) { h.ink.push({ p: h.tipPos.clone(), brk: false }); h.inkDirty = true; }
@@ -227,10 +343,28 @@ function updateHandInput(h, now, trigger, squeeze, b4, b5) {
       h.ink.splice(0, cut);
     }
   }
-  if (b4 && !h.prev4) { clearInk(h); pulse(h, 0.6, 60); }
+  // Grip: coger y mover pizarra / botonera / radio
+  if (!h.sqDown && squeeze > 0.6) { h.sqDown = true; tryGrab(h); }
+  else if (h.sqDown && squeeze < 0.4) { h.sqDown = false; releaseGrab(h); }
+  followGrab(h);
+
+  if (b4 && !h.prev4) { clearInk(h); emit('clear', { hand: h.name, reason: 'button' }); pulse(h, 0.6, 60); }
   if (b5 && !h.prev5) panel.mesh.visible = !panel.mesh.visible;
-  h.prev4 = b4; h.prev5 = b5;
+  if (b3 && !h.prev3) scare.trigger(performance.now() / 1000);
+  h.prev3 = b3; h.prev4 = b4; h.prev5 = b5;
+
+  // Láser visible si apunta a algo útil o si está agarrando
+  const tgt = h.hover || gripHover;
+  h.laser.visible = h.rayOk && !!tgt;
+  h.dot.visible = h.laser.visible;
+  if (h.laser.visible) {
+    h.laser.position.copy(h.rayO);
+    h.laser.quaternion.setFromUnitVectors(_zNeg, h.rayD);
+    h.laser.scale.set(1, 1, tgt.dist);
+    h.dot.position.copy(tgt.point);
+  }
 }
+const _zNeg = new THREE.Vector3(0, 0, -1);
 
 function updateHandVisuals(h, now, dt) {
   const vis = h.active;
@@ -244,17 +378,20 @@ function updateHandVisuals(h, now, dt) {
     const last = h.trail[h.trail.length - 1];
     if (!last || last.p.distanceTo(h.tipPos) > 0.0015) h.trail.push({ p: h.tipPos.clone(), t: now, brk: false });
   } else {
-    h.lastTip = null; h.inking = false;
+    h.lastTip = null;
+    if (h.inking) { h.inking = false; emit('stroke_end', { hand: h.name, lost: true }); }
+    h.trigDown = false; h.laser.visible = h.dot.visible = false;
+    if (h.grab) releaseGrab(h);
   }
   while (h.trail.length && (now - h.trail[0].t > TRAIL_LIFE || h.trail.length > TRAIL_MAX)) h.trail.shift();
 }
 
 // ───────────────────────────── Panel de telemetría (HUD en el mundo) ─────────────────────────────
 const panel = (() => {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 640;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 700;
   const ctx = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.35),
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56 * 700 / 1024),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false }));
   scene.add(mesh);
   const fmt = (v) => (v == null ? '  —  ' : (v >= 0 ? ' ' : '') + v.toFixed(2));
@@ -264,8 +401,8 @@ const panel = (() => {
     if (v > 0.01) { round(x, y, Math.max(14, w * v), 14, 7); ctx.fillStyle = color; ctx.fill(); }
   }
   function draw(head) {
-    ctx.clearRect(0, 0, 1024, 640);
-    round(8, 8, 1008, 624, 36); ctx.fillStyle = 'rgba(255,255,255,0.93)'; ctx.fill();
+    ctx.clearRect(0, 0, 1024, 700);
+    round(8, 8, 1008, 684, 36); ctx.fillStyle = 'rgba(255,255,255,0.93)'; ctx.fill();
     ctx.lineWidth = 4; ctx.strokeStyle = '#d3dbe7'; ctx.stroke();
     const open = net.socket && net.socket.readyState === WebSocket.OPEN;
     ctx.fillStyle = '#16213a'; ctx.font = 'bold 50px system-ui,sans-serif'; ctx.textAlign = 'left';
@@ -299,8 +436,15 @@ const panel = (() => {
         ctx.fillText(`${h.speed.toFixed(1)}`, 860, y);
       }
     });
-    ctx.font = '25px system-ui'; ctx.fillStyle = '#6a7890';
-    ctx.fillText('Gatillo: dibujar   ·   A / X: borrar   ·   B / Y: ocultar panel', 48, 590);
+    // números clasificados
+    ctx.font = 'bold 22px system-ui'; ctx.fillStyle = '#8391a7'; ctx.fillText(`CLASIFICADOS: ${labelTotal}`, 48, 520);
+    ctx.font = '28px ui-monospace,Consolas,monospace'; ctx.fillStyle = '#16213a';
+    ctx.fillText([...'0123456789'].map((k) => `${k}:${labelCounts[k]}`).join('  '), 48, 560);
+    ctx.font = '23px system-ui'; ctx.fillStyle = '#6a7890';
+    ctx.fillText('Gatillo: dibujar · apunta a la botonera + gatillo: clasificar · Grip: mover cosas', 48, 615);
+    ctx.fillText('A / X: borrar   ·   B / Y: ocultar panel', 48, 648);
+    ctx.font = '17px system-ui'; ctx.fillStyle = '#b3bccb'; ctx.textAlign = 'right';
+    ctx.fillText('no pulses el joystick', 990, 675);
     tex.needsUpdate = true;
   }
   return { mesh, draw };
@@ -308,8 +452,8 @@ const panel = (() => {
 
 // ───────────────────────────── Bucle principal ─────────────────────────────
 const head = { pos: new THREE.Vector3(0, 1.55, 0.9), quat: new THREE.Quaternion() };
-const desk = { tip: new THREE.Vector3(), active: false, down: false, lastMove: -1e9 };
-const _fwd = new THREE.Vector3(), _tmpM = new THREE.Matrix4(), _q = new THREE.Quaternion();
+const desk = { tip: new THREE.Vector3(), active: false, down: false, lastMove: -1e9, ray: new THREE.Ray() };
+const _fwd = new THREE.Vector3(), _q = new THREE.Quaternion();
 let lastTime = 0, lastSend = 0, lastPanel = 0, frames = 0, fps = 0, fpsT = 0, lastEye = new THREE.Vector3(1e9, 0, 0);
 
 function xrUpdate(frame, now) {
@@ -329,12 +473,14 @@ function xrUpdate(frame, now) {
     if (!grip) continue;
     seen[src.handedness] = true; h.active = true; h.source = src;
     h.body.matrix.fromArray(grip.transform.matrix); h.body.matrixWorldNeedsUpdate = true;
+    h.gripM.fromArray(grip.transform.matrix);
     const gp = grip.transform.position, go = grip.transform.orientation;
-    let trigger = 0, squeeze = 0, b4 = false, b5 = false;
+    let trigger = 0, squeeze = 0, b3 = false, b4 = false, b5 = false;
     const pad = src.gamepad;
     if (pad) {
       trigger = pad.buttons[0] ? pad.buttons[0].value : 0;
       squeeze = pad.buttons[1] ? pad.buttons[1].value : 0;
+      b3 = !!(pad.buttons[3] && pad.buttons[3].pressed); // pulsar el joystick
       b4 = !!(pad.buttons[4] && pad.buttons[4].pressed);
       b5 = !!(pad.buttons[5] && pad.buttons[5].pressed);
     }
@@ -343,9 +489,10 @@ function xrUpdate(frame, now) {
       const rp = ray.transform.position, ro = ray.transform.orientation;
       _fwd.set(0, 0, -1).applyQuaternion(_q.set(ro.x, ro.y, ro.z, ro.w));
       h.tipPos.set(rp.x, rp.y, rp.z).addScaledVector(_fwd, 0.03);
-    } else h.tipPos.set(gp.x, gp.y, gp.z);
+      h.rayO.set(rp.x, rp.y, rp.z); h.rayD.copy(_fwd); h.rayOk = true;
+    } else { h.tipPos.set(gp.x, gp.y, gp.z); h.rayOk = false; }
     h.data = { x: gp.x, y: gp.y, z: gp.z, qx: go.x, qy: go.y, qz: go.z, qw: go.w };
-    updateHandInput(h, now, trigger, squeeze, b4, b5);
+    updateHandInput(h, trigger, squeeze, b3, b4, b5);
   }
   for (const k of ['left', 'right']) if (!seen[k]) { hands[k].active = false; hands[k].data = null; }
   for (const h of Object.values(hands)) h.body.visible = h.active;
@@ -357,8 +504,10 @@ function deskUpdate(now) {
   h.active = desk.active && now - desk.lastMove < 4;
   if (h.active) {
     h.tipPos.copy(desk.tip);
+    h.rayO.copy(desk.ray.origin); h.rayD.copy(desk.ray.direction); h.rayOk = true;
     h.data = { x: desk.tip.x, y: desk.tip.y - 0.04, z: desk.tip.z + 0.06, qx: 0, qy: 0, qz: 0, qw: 1 };
-    updateHandInput(h, now, desk.down ? 1 : 0, 0, false, false);
+    updateHandInput(h, desk.down ? 1 : 0, 0, false, false, false);
+    h.laser.visible = false; // en el escritorio el "rayo" es el propio ratón
   } else h.data = null;
   hands.left.active = false; hands.left.data = null;
   for (const hh of Object.values(hands)) hh.body.visible = false;
@@ -375,6 +524,24 @@ function placePanel(dt, inXR) {
   panel.mesh.position.lerp(target, 1 - Math.exp(-dt * 2.5));
   panel.mesh.lookAt(head.pos);
 }
+
+function updateRadio(dt) {
+  const r = radio.group;
+  const held = Object.values(hands).some((h) => h.grab && h.grab.obj === r);
+  if (!held && r.position.y > RADIO_HALF_H + 1e-4) { // cae al suelo al soltarla
+    radioPhys.vy -= 9.8 * dt; r.position.y = Math.max(RADIO_HALF_H, r.position.y + radioPhys.vy * dt);
+    if (r.position.y === RADIO_HALF_H) radioPhys.vy = 0;
+  }
+  if (!held && r.position.y <= RADIO_HALF_H + 0.02) { // al apoyarse se endereza
+    _e.set(0, 0, 1).applyQuaternion(r.quaternion);
+    _q.setFromEuler(new THREE.Euler(0, Math.atan2(_e.x, _e.z), 0));
+    r.quaternion.slerp(_q, Math.min(1, dt * 10));
+  }
+  audio.setRadioPos(r.position);
+}
+
+const pose7 = (o) => ({ x: r5(o.position.x), y: r5(o.position.y), z: r5(o.position.z),
+  qx: r5(o.quaternion.x), qy: r5(o.quaternion.y), qz: r5(o.quaternion.z), qw: r5(o.quaternion.w) });
 
 renderer.setAnimationLoop((time, frame) => {
   const now = time / 1000, dt = Math.min(0.1, now - lastTime); lastTime = now;
@@ -394,51 +561,79 @@ renderer.setAnimationLoop((time, frame) => {
   }
   if (moved) lastEye.copy(head.pos);
 
-  motes.rotation.y = now * 0.012;
-  axisLabels.forEach((l) => l.lookAt(head.pos));
+  // Botones resaltados por cualquiera de los dos rayos
+  const hovered = new Set(Object.values(hands).map((h) => h.active && h.hover && h.hover.mesh.userData.button).filter(Boolean));
+  if (!inXR && desk.hoverBtn) hovered.add(desk.hoverBtn);
+  for (const b of keypad.buttons) keypad.setHover(b, hovered.has(b));
+  keypad.update(now);
+  updateRadio(dt);
+  audio.setListener(head.pos, head.quat);
+  room.update(now, head.pos);
   placePanel(dt, inXR);
+  scare.update(now);
 
   frames++; if (now - fpsT >= 1) { fps = frames; frames = 0; fpsT = now; }
   if (now - lastPanel > 0.12 && panel.mesh.visible) { lastPanel = now; panel.draw(head.pos); }
 
-  if (time - lastSend >= SEND_MS) {
-    lastSend = time;
+  const drawing = hands.left.inking || hands.right.inking;
+  const interval = drawing ? SEND_DRAW_MS : SEND_IDLE_MS;
+  if (time - lastSend >= interval || evq.length) {
     const simActive = !inXR && hands.right.active;
-    if (inXR || simActive) {
+    if (inXR || simActive || evq.length) {
       const controllers = {};
       for (const h of Object.values(hands)) if (h.data) {
-        controllers[h.name] = { ...h.data, tx: h.tipPos.x, ty: h.tipPos.y, tz: h.tipPos.z,
-          trigger: h.trigger, squeeze: h.squeeze, ink: h.inking, speed: h.speed };
+        const d = h.data;
+        controllers[h.name] = { x: r5(d.x), y: r5(d.y), z: r5(d.z), qx: r5(d.qx), qy: r5(d.qy), qz: r5(d.qz), qw: r5(d.qw),
+          tx: r5(h.tipPos.x), ty: r5(h.tipPos.y), tz: r5(h.tipPos.z),
+          trigger: r5(h.trigger), squeeze: r5(h.squeeze), ink: h.inking, speed: r5(h.speed) };
       }
-      sendPacket({
-        t: performance.now(),
-        head: { x: head.pos.x, y: head.pos.y, z: head.pos.z, qx: head.quat.x, qy: head.quat.y, qz: head.quat.z, qw: head.quat.w },
+      const ok = sendPacket({
+        t: Math.round(performance.now() * 10) / 10,
+        seq: net.seq + 1,
+        head: { x: r5(head.pos.x), y: r5(head.pos.y), z: r5(head.pos.z), qx: r5(head.quat.x), qy: r5(head.quat.y), qz: r5(head.quat.z), qw: r5(head.quat.w) },
         controllers,
+        events: evq.slice(),
+        objs: { board: pose7(board), keypad: pose7(keypad.group), radio: pose7(radio.group) },
         stats: { mode: inXR ? 'xr' : 'sim', fps, hz: sendHz(), rtt: net.rtt == null ? null : Math.round(net.rtt),
-          clears: { left: hands.left.clears, right: hands.right.clears } },
+          clears: { left: hands.left.clears, right: hands.right.clears }, labels: labelTotal, radio: audio.stationName },
       });
+      if (ok) { net.seq++; evq.length = 0; }
     }
+    // reloj de envío estable (≈60/s reales aunque la gafa pinte a 72/90 fps)
+    lastSend = Math.max(lastSend + interval, time - interval);
   }
   renderer.render(scene, camera);
 });
 
 // ───────────────────────────── Escritorio: ratón / dedo ─────────────────────────────
-const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const deskRay = new THREE.Raycaster(), ndc = new THREE.Vector2();
 const drawPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0.7); // plano z = -0.7
 function pointer(e) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  if (raycaster.ray.intersectPlane(drawPlane, desk.tip)) { desk.active = true; desk.lastMove = performance.now() / 1000; }
+  deskRay.setFromCamera(ndc, camera);
+  desk.ray.copy(deskRay.ray);
+  const hit = deskRay.intersectObjects(trigTargets, false)[0];
+  desk.hoverBtn = hit && hit.object.userData.button;
+  desk.hoverRadio = hit && ownerOf(hit.object) === radio.group;
+  canvas.style.cursor = desk.hoverBtn || desk.hoverRadio ? 'pointer' : 'crosshair';
+  if (deskRay.ray.intersectPlane(drawPlane, desk.tip)) { desk.active = true; desk.lastMove = performance.now() / 1000; }
 }
 canvas.addEventListener('pointermove', pointer);
 canvas.addEventListener('pointerdown', (e) => {
+  audio.init();
   try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   pointer(e); desk.down = true;
 });
 canvas.addEventListener('pointerup', () => { desk.down = false; });
-canvas.addEventListener('pointerleave', () => { desk.down = false; });
-window.addEventListener('keydown', (e) => { if (e.key === 'c' || e.key === 'C') { clearInk(hands.right); clearInk(hands.left); } });
+canvas.addEventListener('pointerleave', () => { desk.down = false; desk.hoverBtn = null; });
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'c' || e.key === 'C') { clearAll('keyboard', 'right'); }
+  if (e.key >= '0' && e.key <= '9') { const b = keypad.buttons.find((x) => x.key === e.key); audio.init(); pressKey(b, 'right'); }
+  if (e.key === 'r' || e.key === 'R') radioClick('right');
+  if (e.key === 'j' || e.key === 'J') scare.trigger(performance.now() / 1000);
+});
 
 function resize() {
   if (renderer.xr.isPresenting) return;
@@ -450,6 +645,7 @@ new ResizeObserver(resize).observe(canvas); resize();
 
 // ───────────────────────────── Botones de la página ─────────────────────────────
 async function enterVR() {
+  audio.init(); // el audio solo puede arrancar tras un gesto del usuario
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
     session.addEventListener('end', () => { $('vrButton').disabled = false; $('vrButton').textContent = 'ENTRAR EN VR'; resize(); });
@@ -478,4 +674,4 @@ setInterval(() => {
 }, 250);
 checkXR();
 window.__xrReady = true;
-window.xrLab = { hands, net, desk, head }; // para curiosear desde la consola del navegador
+window.xrLab = { hands, net, desk, head, evq, keypad, audio }; // para curiosear desde la consola del navegador

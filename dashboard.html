@@ -71,6 +71,22 @@
   body.wall #grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,560px),1fr));gap:14px}
   body.wall .device{padding:10px}
   body.wall .top{margin-bottom:8px}
+  /* ───── v5: grabación, eventos, etiquetas ───── */
+  #recbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:4px 22px 0;padding:10px 14px;background:#121b2a;border:1px solid var(--line);border-radius:14px;font-size:.85rem}
+  .recdot{color:var(--live);font-weight:800;letter-spacing:.06em;animation:blink 1.6s infinite}
+  @keyframes blink{50%{opacity:.45}}
+  select{font:inherit;background:#1f2c44;color:var(--ink);border:1px solid #33466a;border-radius:8px;padding:5px 8px}
+  button.primary{background:linear-gradient(135deg,#3d9bff,#7b6dff);border-color:transparent}
+  #offline{display:none;margin:8px 22px 0;padding:10px 14px;border-radius:12px;background:#5c1620;border:1px solid #a3263a;color:#fff;font-weight:800;letter-spacing:.03em}
+  body.nolink #offline{display:block}
+  .labels{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:10px}
+  .labels span{background:var(--card2);border:1px solid #1d2a3f;border-radius:8px;padding:4px 0;text-align:center;font-variant-numeric:tabular-nums;font-size:.85rem}
+  .labels b{display:block;font-size:.7rem;color:var(--muted)}
+  .feed{list-style:none;margin:8px 0 0;padding:0;font-size:.82rem;max-height:9.5em;overflow:hidden}
+  .feed li{padding:2px 0;border-bottom:1px dashed #22304a}
+  .view.scare::before{content:"😱 JUMPSCARE";position:absolute;z-index:3;inset:0;display:flex;align-items:center;justify-content:center;font-size:2.4rem;font-weight:900;color:#fff;background:rgba(160,0,0,.55);letter-spacing:.08em}
+  code{background:#1f2c44;border-radius:5px;padding:1px 5px}
+  body.wall .labels,body.wall .feed,body.wall #recbar{display:none}
   .keys{font-size:.75rem;color:var(--muted)}
   kbd{background:#1f2c44;border:1px solid #33466a;border-radius:5px;padding:1px 5px;font-size:.72rem}
 </style>
@@ -78,8 +94,8 @@
 <body>
 <header>
   <div>
-    <h1><span class="grad">XR DATA LAB</span> · Dashboard <span class="tag">v4</span></h1>
-    <div class="muted">Mira por los ojos de cada gafa, en directo · reconstruido solo con telemetría</div>
+    <h1><span class="grad">XR DATA LAB</span> · Dashboard <span class="tag">v5</span></h1>
+    <div class="muted" id="subtitle">Todas las gafas en directo · para grabar solo una: <code>/dashboard?gafa=Q03</code></div>
   </div>
   <div class="controls">
     <div class="seg" id="globalMode" title="Cambiar la vista de todas las gafas">
@@ -90,23 +106,37 @@
     <span class="pill">Servidor: <span id="connectionStatus" class="warn">conectando…</span></span>
   </div>
 </header>
+<div id="offline">SIN CONEXIÓN CON EL SERVIDOR · mientras dure esto no se graba nada · reconectando…</div>
+<section id="recbar">
+  <span class="recdot">● GRABANDO</span>
+  <button id="recPick" title="Carpeta del portátil donde se escriben los CSV"><span id="recDir">📁</span></button>
+  <label class="muted">guardar cada
+    <select id="recEvery"><option value="1">1 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="20">20 min</option></select>
+  </label>
+  <button id="recNow">Guardar ahora</button>
+  <span class="muted" id="recInfo"></span>
+  <span class="muted" id="recLast"></span>
+</section>
 <div id="grid"><div class="empty" id="emptyState">Todavía no hay ninguna gafa conectada.<br>Abre la página principal en la Quest y pulsa «CONECTAR ESTA GAFA».<br><span class="keys">Atajos: <kbd>1</kbd> Ojos · <kbd>2</kbd> Hombro · <kbd>3</kbd> Dron · <kbd>P</kbd> modo proyección</span></div></div>
 
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" } }
 </script>
 <script type="module">
-// XR DATA LAB v4 — dashboard con "vista desde la gafa".
+// XR DATA LAB v5 — dashboard / grabadora con "vista desde la gafa".
 // No llega vídeo: la escena se RECONSTRUYE en el PC a partir de la telemetría
 // (posición + orientación de visor y mandos, ~20 paquetes/s por gafa).
 import * as THREE from 'three';
+import { buildRoom, makeBoard, makeKeypad, makeRadio, DEFAULT_POSES } from '/static/room.js';
 
-const TRAIL_LIFE = 1.4, TRAIL_MAX = 220, INK_MAX = 12000, MAX_CSV = 30000;
+const TRAIL_LIFE = 1.4, TRAIL_MAX = 220, INK_MAX = 12000;
+const MAX_ROWS = 400000;         // tope de seguridad de filas sin guardar por gafa
+const PARAMS = new URLSearchParams(location.search);
+const ONLY = (PARAMS.get('gafa') || PARAMS.get('device') || '').trim().toUpperCase() || null; // modo grupo
 const SMOOTH = 14;               // suavizado entre paquetes (más alto = más pegado al dato)
 const EYE_FOV = 72;              // campo de visión vertical aproximado de una Quest
 const COLORS = { left: '#ff2d78', right: '#0a84ff' };
 const HAND = { left: new THREE.Color(COLORS.left), right: new THREE.Color(COLORS.right) };
-const BG = 0xf3f5f9;
 const MODES = ['eyes', 'shoulder', 'drone'];
 
 const grid = document.getElementById('grid');
@@ -133,54 +163,9 @@ function ensureGL(w, h) {
   renderer.setSize(glW, glH, false);
 }
 
+// La misma sala que ve la gafa (static/room.js es compartido)
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(BG);
-scene.fog = new THREE.Fog(BG, 5, 30);
-scene.add(new THREE.HemisphereLight(0xffffff, 0xdfe5ee, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 0.8); sun.position.set(2, 5, 3); scene.add(sun);
-
-// La misma sala blanca que ve la gafa
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0xfbfcfe }));
-floor.rotation.x = -Math.PI / 2; scene.add(floor);
-const bigGrid = new THREE.GridHelper(80, 80, 0xc3cddb, 0xdbe2ec); bigGrid.position.y = 0.002; scene.add(bigGrid);
-const fineGrid = new THREE.GridHelper(4, 16, 0xd3dbe6, 0xe4e9f0); fineGrid.position.y = 0.003; scene.add(fineGrid);
-const ring = new THREE.Mesh(new THREE.RingGeometry(0.97, 1.0, 96), new THREE.MeshBasicMaterial({ color: 0x9fc7ff }));
-ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; scene.add(ring);
-
-function textPlane(lines, width, w, h) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const ctx = c.getContext('2d');
-  for (const [txt, font, color, y] of lines) { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.fillText(txt, w / 2, y); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.Mesh(new THREE.PlaneGeometry(width, width * h / w),
-    new THREE.MeshBasicMaterial({ map: t, transparent: true, fog: false, depthWrite: false }));
-}
-const title = textPlane([
-  ['XR DATA LAB', 'bold 170px system-ui,sans-serif', '#1b2740', 180],
-  ['telemetría en tiempo real · dibuja en el aire', '56px system-ui,sans-serif', '#6a7890', 270],
-], 6, 1600, 320);
-title.position.set(0, 2.7, -7); scene.add(title);
-
-function axis(dir, color, label) {
-  const len = 0.35;
-  const m = new THREE.Mesh(new THREE.BoxGeometry(...dir.map((v) => (v ? len : 0.008))), new THREE.MeshBasicMaterial({ color }));
-  m.position.set(...dir.map((v) => v * len / 2)); m.position.y += 0.006; scene.add(m);
-  const t = textPlane([[label, 'bold 200px system-ui', '#' + new THREE.Color(color).getHexString(), 200]], 0.12, 256, 256);
-  t.position.set(...dir.map((v) => v * (len + 0.07))); t.position.y += 0.06; scene.add(t);
-  return t;
-}
-const axisLabels = [axis([1, 0, 0], 0xe5484d, 'X'), axis([0, 1, 0], 0x30a46c, 'Y'), axis([0, 0, 1], 0x3e63dd, 'Z')];
-
-const motes = (() => {
-  const n = 260, p = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const r = 1.5 + Math.random() * 9, a = Math.random() * Math.PI * 2;
-    p[i * 3] = Math.cos(a) * r; p[i * 3 + 1] = 0.3 + Math.random() * 3.5; p[i * 3 + 2] = Math.sin(a) * r;
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-  const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8fb4ff, size: 0.03, transparent: true, opacity: 0.55 }));
-  scene.add(pts); return pts;
-})();
+const room = buildRoom(scene);
 
 // ───────────────────────────── Cintas de luz (como en la gafa) ─────────────────────────────
 const _t = new THREE.Vector3(), _e = new THREE.Vector3(), _s = new THREE.Vector3();
@@ -302,18 +287,27 @@ function makeCard(id) {
     </div>
     <div class="legend"><span><i class="dot" style="background:${COLORS.left}"></i>mando izq.</span><span><i class="dot" style="background:${COLORS.right}"></i>mando der.</span><span>estela fina = movimiento · trazo = tinta (gatillo)</span></div>
     <table><thead><tr><th></th><th>X</th><th>Y</th><th>Z</th><th>Gatillo</th><th>Vel. m/s</th></tr></thead><tbody></tbody></table>
+    <div class="labels"></div>
+    <ul class="feed"></ul>
     <div class="actions">
       <button data-a="big">Ampliar</button><button data-a="clear">Limpiar dibujo</button>
-      <button data-a="csv">Descargar CSV</button><span class="muted csvinfo" style="align-self:center"></span>
+      <button data-a="csv" class="primary">Guardar CSV ahora</button><span class="muted csvinfo" style="align-self:center"></span>
     </div>`;
   grid.appendChild(el);
   const group = new THREE.Group(); scene.add(group);
+  // Pizarra, botonera y radio de ESTA gafa (posición recibida en cada paquete)
+  const objs = { board: makeBoard(), keypad: makeKeypad(), radio: makeRadio() };
+  for (const [k, o] of Object.entries({ board: objs.board, keypad: objs.keypad.group, radio: objs.radio.group })) {
+    const p = DEFAULT_POSES[k]; o.position.set(...p.p); o.rotation.y = p.yaw; group.add(o);
+  }
   const cam = new THREE.PerspectiveCamera(EYE_FOV, 16 / 9, 0.03, 100);
   cam.position.set(0, 1.6, 1.5);
   const view = el.querySelector('.view'), canvas = view.querySelector('canvas');
   const d = {
     id, el, view, canvas, ctx: canvas.getContext('2d'), group, cam, mode: globalMode,
     state: null, lastArrival: 0, rows: [], clears: { left: null, right: null },
+    objs, labelsShown: -1, radioShown: '', events: [], labels: Object.fromEntries([...'0123456789'].map((k) => [k, 0])),
+    lastSeq: null, lost: 0, parts: 0, savedRows: 0, scareT: -1e9,
     head: { has: false, fresh: true, tp: new THREE.Vector3(0, 1.6, 0), tq: new THREE.Quaternion(), p: new THREE.Vector3(0, 1.6, 0), q: new THREE.Quaternion() },
     avatar: makeHeadset(group),
     hands: { left: makeHand(group, 'left'), right: makeHand(group, 'right') },
@@ -325,7 +319,9 @@ function makeCard(id) {
   };
   el.querySelector('[data-a=big]').onclick = (e) => { el.classList.toggle('big'); e.target.textContent = el.classList.contains('big') ? 'Reducir' : 'Ampliar'; };
   el.querySelector('[data-a=clear]').onclick = () => { for (const h of Object.values(d.hands)) clearInk(h); };
-  el.querySelector('[data-a=csv]').onclick = () => downloadCsv(d);
+  el.querySelector('[data-a=csv]').onclick = () => saveDevice(d);
+  if (ONLY) { el.classList.add('big'); el.querySelector('[data-a=big]').remove(); }
+  renderLabels(d);
   devs[id] = d;
   setMode(d, globalMode);
   return d;
@@ -356,9 +352,59 @@ setGlobalMode(globalMode);
 function clearInk(h) { h.strokes.length = 0; h.inking = false; h.inkDirty = true; }
 
 // ───────────────────────────── Datos que llegan ─────────────────────────────
-function ingest(dev) {
+const CSV_HEAD = ['iso_time', 'server_time', 'device_id', 'seq', 't_device', 'head_x', 'head_y', 'head_z', 'head_qx', 'head_qy', 'head_qz', 'head_qw'];
+for (const s of ['left', 'right']) CSV_HEAD.push(...['x', 'y', 'z', 'qx', 'qy', 'qz', 'qw', 'tip_x', 'tip_y', 'tip_z', 'trigger', 'grip', 'ink'].map((k) => `${s}_${k}`));
+CSV_HEAD.push('events');
+const EV_TXT = {
+  stroke_start: (e) => `✏️ empieza trazo (${e.hand === 'left' ? 'izq.' : 'der.'})`,
+  stroke_end: (e) => `✋ termina trazo (${e.hand === 'left' ? 'izq.' : 'der.'})`,
+  label: (e) => `🏷️ etiqueta <b>${esc(e.label)}</b>`,
+  clear: (e) => `🧽 borrar (${esc(e.reason || '')})`,
+  grab: (e) => `🤏 coge ${esc(e.obj || '')}`,
+  release: (e) => `👐 suelta ${esc(e.obj || '')}`,
+  music: (e) => `📻 radio: ${esc(e.station || '')}`,
+  jumpscare: () => '😱 ¡JUMPSCARE!',
+};
+
+function renderLabels(d) {
+  d.el.querySelector('.labels').innerHTML = [...'0123456789'].map((k) => `<span><b>${k}</b>${d.labels[k]}</span>`).join('');
+}
+function onEvents(d, events) {
+  for (const e of events) {
+    if (e.type === 'label' && e.label in d.labels) d.labels[e.label]++;
+    if (e.type === 'jumpscare') d.scareT = performance.now();
+    d.events.unshift({ at: new Date(), e });
+  }
+  if (!events.length) return;
+  d.events.length = Math.min(d.events.length, 8);
+  renderLabels(d);
+  d.el.querySelector('.feed').innerHTML = d.events.map(({ at, e }) =>
+    `<li><span class="muted">${at.toLocaleTimeString()}</span> ${(EV_TXT[e.type] || ((x) => esc(x.type)))(e)}</li>`).join('');
+}
+const _oq = new THREE.Quaternion();
+function placeObjs(d, objs) {
+  if (!objs) return;
+  const set = (o, p) => { if (p && num(p.x) && num(p.qw)) { o.position.set(p.x, p.y, p.z); o.quaternion.copy(_oq.set(p.qx, p.qy, p.qz, p.qw).normalize()); } };
+  set(d.objs.board, objs.board); set(d.objs.keypad.group, objs.keypad); set(d.objs.radio.group, objs.radio);
+}
+
+function ingest(dev, meta = {}) {
+  if (ONLY && dev.device_id !== ONLY) return;
   const d = devs[dev.device_id] || makeCard(dev.device_id);
   d.state = dev; d.lastArrival = performance.now();
+  placeObjs(d, dev.objs);
+  const st = dev.stats || {};
+  if (num(st.labels) && st.labels !== d.labelsShown) { d.labelsShown = st.labels; d.objs.keypad.setHeader(st.labels); }
+  if (typeof st.radio === 'string' && st.radio !== d.radioShown) { d.radioShown = st.radio; d.objs.radio.setState(st.radio !== 'OFF', st.radio); }
+  if (meta.packet) {
+    const ev = Array.isArray(meta.events) ? meta.events : [];
+    onEvents(d, ev);
+    for (const e of ev) if (e.type === 'label') d.objs.keypad.press(d.objs.keypad.buttons.find((b) => b.key === e.label) || d.objs.keypad.buttons[0], performance.now() / 1000);
+    if (num(dev.seq)) {
+      if (d.lastSeq !== null && dev.seq > d.lastSeq + 1) d.lost += dev.seq - d.lastSeq - 1;
+      d.lastSeq = dev.seq;
+    }
+  }
   const h = dev.head;
   if (h && num(h.x) && num(h.qw)) {
     d.head.tp.set(h.x, h.y, h.z); d.head.tq.set(h.qx, h.qy, h.qz, h.qw).normalize(); d.head.has = true;
@@ -385,17 +431,20 @@ function ingest(dev) {
     }
     H.inking = !!c.ink;
   }
-  if (dev.connected && (h || Object.keys(dev.controllers || {}).length)) {
-    const row = [new Date().toISOString(), dev.device_id, dev.message_number];
+  // Solo los paquetes reales se graban (los snapshots/avisos de conexión no, así no hay duplicados)
+  if (meta.packet && rec.on) {
+    const row = [new Date().toISOString(), num(meta.server_time) ? meta.server_time.toFixed(3) : '', dev.device_id, dev.seq ?? '', dev.t ?? ''];
     row.push(...(h ? [h.x, h.y, h.z, h.qx, h.qy, h.qz, h.qw] : Array(7).fill('')));
     for (const side of ['left', 'right']) {
       const c = (dev.controllers || {})[side];
       row.push(...(c ? [c.x, c.y, c.z, c.qx, c.qy, c.qz, c.qw, c.tx, c.ty, c.tz, c.trigger, c.squeeze, c.ink ? 1 : 0] : Array(13).fill('')));
     }
+    const ev = Array.isArray(meta.events) && meta.events.length ? JSON.stringify(meta.events) : '';
+    row.push(ev ? '"' + ev.replace(/"/g, '""') + '"' : '');
     d.rows.push(row);
-    if (d.rows.length > MAX_CSV) d.rows.shift();
+    if (d.rows.length > MAX_ROWS) d.rows.shift();
   }
-  updateCard(d);
+  if (!meta.packet) updateCard(d); // con paquetes a 60/s la tarjeta se refresca cada 0,5 s (setInterval)
 }
 
 function liveState(d) {
@@ -423,7 +472,8 @@ function updateCard(d) {
   d.el.querySelector('.m-rtt').textContent = rtt;
   d.el.querySelector('.m-fps').textContent = st.fps ?? '—';
   d.el.querySelector('.m-n').textContent = s.message_number || 0;
-  d.el.querySelector('.csvinfo').textContent = `${d.rows.length} muestras`;
+  d.el.querySelector('.csvinfo').textContent = `${d.rows.length.toLocaleString()} filas sin guardar · ${d.parts} partes guardadas (${d.savedRows.toLocaleString()} filas)` + (d.lost ? ` · ${d.lost} paquetes perdidos` : '');
+  d.view.classList.toggle('scare', performance.now() - d.scareT < 1500);
   const c = s.controllers || {};
   const row = (name, o, color) => `<tr><td style="color:${color}">${name}</td><td>${f3(o && (o.tx ?? o.x))}</td><td>${f3(o && (o.ty ?? o.y))}</td><td>${f3(o && (o.tz ?? o.z))}</td><td>${o && o.trigger !== undefined ? f2(o.trigger) : '—'}</td><td>${o && o.speed !== undefined ? f2(o.speed) : '—'}</td></tr>`;
   d.el.querySelector('tbody').innerHTML = row('VISOR', s.head, '#eef4ff') + row('IZQ.', c.left, COLORS.left) + row('DER.', c.right, COLORS.right);
@@ -434,15 +484,70 @@ setInterval(() => {
   document.getElementById('countOn').textContent = on;
 }, 500);
 
-function downloadCsv(d) {
-  const head = ['iso_time', 'device_id', 'msg', 'head_x', 'head_y', 'head_z', 'head_qx', 'head_qy', 'head_qz', 'head_qw'];
-  for (const s of ['left', 'right']) head.push(...['x', 'y', 'z', 'qx', 'qy', 'qz', 'qw', 'tip_x', 'tip_y', 'tip_z', 'trigger', 'grip', 'ink'].map((k) => `${s}_${k}`));
-  const lines = [head.join(',')].concat(d.rows.map((r) => r.map((v) => (typeof v === 'number' ? +v.toFixed(5) : v)).join(',')));
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+// ───────────────────────────── Grabación (autoguardado en una carpeta del portátil) ─────────────────────────────
+// Cada X minutos se escribe un trozo CSV por gafa y se vacía la memoria. Nadie tiene que pausar nada.
+const pad = (n, k = 2) => String(n).padStart(k, '0');
+const now0 = new Date();
+const rec = {
+  on: true, dir: null, every: 10, lastAuto: Date.now(), busy: false, lastMsg: '',
+  stamp: `${now0.getFullYear()}-${pad(now0.getMonth() + 1)}-${pad(now0.getDate())}_${pad(now0.getHours())}-${pad(now0.getMinutes())}`,
+};
+try { const e = +localStorage.getItem('xr_rec_every'); if ([1, 5, 10, 20].includes(e)) rec.every = e; } catch (_) {}
+
+async function writeFile(name, text) {
+  if (rec.dir) {
+    const fh = await rec.dir.getFileHandle(name, { create: true });
+    const w = await fh.createWritable(); await w.write(text); await w.close();
+    return 'carpeta';
+  }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = `xr_${d.id}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return 'descargas';
 }
+async function saveDevice(d) {
+  if (!d.rows.length) return false;
+  const rows = d.rows.splice(0, d.rows.length); // lo que llegue mientras se escribe va al siguiente trozo
+  const text = CSV_HEAD.join(',') + '\n' + rows.map((r) => r.join(',')).join('\n') + '\n';
+  const name = `xr_${d.id}_${rec.stamp}_parte${pad(d.parts + 1, 3)}.csv`;
+  try {
+    const where = await writeFile(name, text);
+    d.parts++; d.savedRows += rows.length;
+    rec.lastMsg = `${new Date().toLocaleTimeString()} · ${name} → ${where}`;
+    updateRecUI();
+    return true;
+  } catch (err) {
+    d.rows.unshift(...rows); // no se pierde nada: se reintenta en el siguiente guardado
+    rec.lastMsg = `⚠ no se pudo guardar ${name}: ${err.message}`;
+    updateRecUI();
+    return false;
+  }
+}
+async function saveAll() {
+  if (rec.busy) return; rec.busy = true;
+  try { for (const d of Object.values(devs)) await saveDevice(d); } finally { rec.busy = false; rec.lastAuto = Date.now(); updateRecUI(); }
+}
+async function pickDir() {
+  if (!window.showDirectoryPicker) { alert('Este navegador no deja elegir carpeta (usa Chrome o Edge). Los CSV irán a Descargas.'); return; }
+  try { rec.dir = await window.showDirectoryPicker({ mode: 'readwrite', id: 'xr-data-lab' }); rec.lastMsg = 'carpeta elegida: ' + rec.dir.name; }
+  catch (_) { /* cancelado */ }
+  updateRecUI();
+}
+function pending() { return Object.values(devs).reduce((a, d) => a + d.rows.length, 0); }
+function updateRecUI() {
+  const left = Math.max(0, rec.every * 60000 - (Date.now() - rec.lastAuto));
+  document.getElementById('recDir').textContent = rec.dir ? '📁 ' + rec.dir.name : '📁 Descargas (elige carpeta)';
+  document.getElementById('recInfo').textContent =
+    `${pending().toLocaleString()} filas en memoria · próximo guardado en ${Math.floor(left / 60000)}:${pad(Math.floor(left / 1000) % 60)}`;
+  document.getElementById('recLast').textContent = rec.lastMsg;
+}
+document.getElementById('recPick').onclick = pickDir;
+document.getElementById('recNow').onclick = saveAll;
+const recEvery = document.getElementById('recEvery');
+recEvery.value = String(rec.every);
+recEvery.onchange = () => { rec.every = +recEvery.value; try { localStorage.setItem('xr_rec_every', rec.every); } catch (_) {} updateRecUI(); };
+setInterval(() => { if (Date.now() - rec.lastAuto >= rec.every * 60000) saveAll(); updateRecUI(); }, 1000);
+window.addEventListener('beforeunload', (e) => { if (pending() > 0) { e.preventDefault(); e.returnValue = ''; } });
 
 // ───────────────────────────── Animación ─────────────────────────────
 const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _want = new THREE.Vector3(), _look = new THREE.Vector3();
@@ -525,7 +630,8 @@ function renderDevice(d, now) {
       hnd.lastInkEye.copy(eye); hnd.inkDirty = false;
     }
   }
-  axisLabels.forEach((l) => l.lookAt(eye));
+  room.update(now, eye);
+  d.objs.keypad.update(now);
   renderer.setViewport(0, glH - h, w, h);
   renderer.setScissor(0, glH - h, w, h);
   renderer.setScissorTest(true);
@@ -542,7 +648,6 @@ function visible(d) {
 let last = performance.now() / 1000;
 function frame(t) {
   const now = t / 1000, dt = Math.min(0.1, Math.max(0, now - last)); last = now;
-  motes.rotation.y = now * 0.012;
   for (const d of Object.values(devs)) stepDevice(d, now, dt);
   for (const d of Object.values(devs)) if (visible(d)) renderDevice(d, now);
   requestAnimationFrame(frame);
@@ -552,19 +657,29 @@ requestAnimationFrame(frame);
 // ───────────────────────────── Conexión con el servidor ─────────────────────────────
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/dashboard-ws`);
-  ws.onopen = () => { statusEl.textContent = 'CONECTADO'; statusEl.className = 'ok'; };
+  const ws = new WebSocket(`${proto}://${location.host}/dashboard-ws${ONLY ? '?device=' + encodeURIComponent(ONLY) : ''}`);
+  ws.onopen = () => { statusEl.textContent = 'CONECTADO'; statusEl.className = 'ok'; document.body.classList.remove('nolink'); };
   ws.onmessage = (e) => {
     let m; try { m = JSON.parse(e.data); } catch (_) { return; }
-    const list = m.type === 'snapshot' ? Object.values(m.devices || {}) : m.type === 'device_update' ? [m.device] : [];
-    if (list.length) { const empty = document.getElementById('emptyState'); if (empty) empty.remove(); }
-    list.forEach(ingest);
+    if (m.type === 'snapshot') {
+      const list = Object.values(m.devices || {});
+      if (list.length) { const empty = document.getElementById('emptyState'); if (empty) empty.remove(); }
+      list.forEach((dev) => ingest(dev));
+    } else if (m.type === 'device_update' && m.device) {
+      const empty = document.getElementById('emptyState'); if (empty) empty.remove();
+      ingest(m.device, m);
+    }
   };
-  ws.onclose = () => { statusEl.textContent = 'RECONECTANDO…'; statusEl.className = 'bad'; setTimeout(connect, 1500); };
+  ws.onclose = () => { statusEl.textContent = 'RECONECTANDO…'; statusEl.className = 'bad'; document.body.classList.add('nolink'); setTimeout(connect, 1500); };
   ws.onerror = () => { statusEl.textContent = 'ERROR'; statusEl.className = 'bad'; };
 }
 connect();
-window.xrDash = { devs, scene, setGlobalMode }; // para curiosear desde la consola
+if (ONLY) {
+  document.title = `Grabadora ${ONLY} · XR Data Lab`;
+  document.getElementById('subtitle').innerHTML = `Grabadora de la gafa <b>${esc(ONLY)}</b> · deja esta pestaña abierta mientras dibujáis`;
+  document.getElementById('emptyState').innerHTML = `Esperando a la gafa <b>${esc(ONLY)}</b>…<br>En la Quest abre la app, escribe <b>${esc(ONLY)}</b> y pulsa «CONECTAR ESTA GAFA».`;
+}
+window.xrDash = { devs, scene, setGlobalMode, rec, saveAll }; // para curiosear desde la consola
 </script>
 </body>
 </html>

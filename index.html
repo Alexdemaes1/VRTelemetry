@@ -67,13 +67,19 @@
 
   <div class="card help">
     <h2 style="margin-top:0">Controles dentro de VR</h2>
+    <ol>
+      <li><b>Gatillo</b> (dedo índice) mantenido: dibuja un número en el aire (la pizarra con cuadrícula es solo una referencia, úsala si te ayuda).</li>
+      <li>Suelta el gatillo, <b>apunta a la botonera</b> de la derecha y pulsa con el gatillo el número que has escrito. La tinta se borra sola.</li>
+      <li>Repite. Un número puede tener varios trazos: clasifica cuando lo hayas terminado.</li>
+    </ol>
     <ul>
-      <li><b>Mover el mando</b>: deja una estela de luz que se desvanece.</li>
-      <li><b>Gatillo</b> (dedo índice) mantenido: dibuja con tinta que se queda en el aire. Escribe una A, una B, una O…</li>
-      <li><b>A / X</b>: borra la tinta de ese mando.</li>
-      <li><b>B / Y</b>: muestra u oculta el panel de telemetría.</li>
+      <li><b>Grip</b> (dedo corazón): coge y mueve la pizarra, la botonera o la radio.</li>
+      <li><b>Radio</b>: apúntala y pulsa el gatillo para cambiar de emisora lo-fi. Llévatela donde quieras.</li>
+      <li><b>A / X</b>: borra la tinta de ese mando · <b>B / Y</b>: muestra u oculta el panel.</li>
     </ul>
-    <p>Dashboard del profesor (abrir en el PC): <a href="/dashboard" target="_blank">/dashboard</a></p>
+    <p class="hint">Simulador: ratón para dibujar, clic en la botonera o teclas <kbd>0</kbd>–<kbd>9</kbd> para clasificar, <kbd>C</kbd> borra, <kbd>R</kbd> radio.</p>
+    <p>Grabar los datos de una gafa (abrir en el portátil del grupo): <a id="dashLink" href="/dashboard" target="_blank">/dashboard?gafa=…</a></p>
+    <p class="hint">Panel del profesor con todas las gafas: <a href="/dashboard" target="_blank">/dashboard</a></p>
   </div>
 </main>
 
@@ -82,6 +88,12 @@
 </script>
 <script type="module" src="/static/xr.js"></script>
 <script>
+  // Enlace al dashboard de esta gafa
+  (function () {
+    var inp = document.getElementById('deviceId'), a = document.getElementById('dashLink');
+    function upd() { var id = (inp.value || 'Q01').trim().toUpperCase(); a.href = '/dashboard?gafa=' + encodeURIComponent(id); a.textContent = location.host + '/dashboard?gafa=' + id; }
+    inp.addEventListener('input', upd); setTimeout(upd, 50);
+  })();
   // Si la librería 3D no carga (sin internet / CDN bloqueado) lo decimos claramente.
   setTimeout(function () {
     if (!window.__xrReady) {

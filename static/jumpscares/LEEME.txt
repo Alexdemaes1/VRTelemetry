@@ -1,0 +1,1 @@
+Deja aqui house.png (y otras imagenes/sonidos) y anadelos a manifest.json.
