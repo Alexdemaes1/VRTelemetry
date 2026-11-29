@@ -45,6 +45,8 @@ botonera con teclas 0–9, eventos y grabación CSV OK). Falta probarlo con gafa
 | Explorador de datasets | `https://<app>.onrender.com/demo` | Reproduce ejemplos y capturas del servidor, revisa etiquetas y descarga los dos CSV. |
 | Procesar CSV | `https://<app>.onrender.com/procesar-csv` | Importa los CSV crudos del dashboard y genera los dos datasets. |
 
+Para abrir el explorador o el procesador, entra directamente en su URL.
+
 El servidor archiva los eventos y las muestras tomadas al dibujar en `.recordings/packets.jsonl`.
 El explorador puede recuperarlas tras reiniciar el proceso si el archivo sigue en disco. Define
 `XR_RECORDINGS_DIR` si usas un volumen persistente. El servicio gratuito de Render tiene un

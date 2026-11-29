@@ -101,12 +101,7 @@ async def dashboard():
 
 def dataset_page(page: str, title: str) -> HTMLResponse:
     template = Template((HERE / "demo.html").read_text(encoding="utf-8"))
-    return HTMLResponse(template.substitute(
-        page=page,
-        title=title,
-        explorer_current="page" if page == "explorer" else "false",
-        import_current="page" if page == "import" else "false",
-    ))
+    return HTMLResponse(template.substitute(page=page, title=title))
 
 
 @app.get("/demo", response_class=HTMLResponse)
