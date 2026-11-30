@@ -44,8 +44,9 @@ botonera con teclas 0–9, eventos y grabación CSV OK). Falta probarlo con gafa
 | Portátil del profe | `https://<app>.onrender.com/dashboard` | Ve todas las gafas y las graba todas (respaldo). |
 | Explorador de datasets | `https://<app>.onrender.com/demo` | Reproduce ejemplos y capturas del servidor, revisa etiquetas y descarga los dos CSV. |
 | Procesar CSV | `https://<app>.onrender.com/procesar-csv` | Importa los CSV crudos del dashboard y genera los dos datasets. |
+| Galería shitpost | `https://<app>.onrender.com/shitpost` | Cambia el cartel del taller por una imagen de la galería. |
 
-Para abrir el explorador o el procesador, entra directamente en su URL.
+Para abrir el explorador, el procesador o la galería, entra directamente en su URL.
 
 El servidor archiva los eventos y las muestras tomadas al dibujar en `.recordings/packets.jsonl`.
 El explorador puede recuperarlas tras reiniciar el proceso si el archivo sigue en disco. Define
@@ -187,6 +188,15 @@ Copia de seguridad de los eventos en el servidor (en memoria, se pierde si Rende
 `GET /events/Q03`.
 
 ## Personalizar
+
+- **Cartel del taller**. Abre [la galería local](http://127.0.0.1:8000/shitpost) y selecciona una
+  imagen. Para añadir una propia, pulsa **Subir imagen**, elige un JPG, PNG, WebP o GIF de hasta
+  10 MB y selecciona su nueva tarjeta. De los GIF se usa el primer fotograma.
+  **Restaurar original** recupera el cartel del taller.
+  Las gafas, el simulador y el panel del mismo servidor muestran el cambio al cabo de unos
+  segundos en la pared delantera derecha.
+  La selección se guarda en `.poster-selection.json` y las imágenes añadidas se conservan
+  junto a ese archivo. Usa `XR_POSTER_STATE_FILE` para guardar ambos en un volumen persistente.
 - **Jumpscare**: `static/jumpscares/house.png` (+ otras imágenes o sonidos, listados en `manifest.json`).
   Si no hay imagen, sale una cara generada por código.
 - **Música**: `.mp3` libres de derechos en `static/music/` y en `manifest.json` → `{"tracks": ["x.mp3"]}`.
@@ -198,6 +208,7 @@ Copia de seguridad de los eventos en el servidor (en memoria, se pierde si Rende
 | `main.py` + `recordings.py` | Servidor FastAPI y archivo de eventos y muestras |
 | `datasets.py` | Reconstrucción de los dibujos y exportación de los dos CSV |
 | `demo.html` + `static/demo.js` | Explorador de trazos y procesador de CSV |
+| `gallery.html` + `static/gallery.js` | Selector del cartel del taller |
 | `index.html` + `static/xr.js` | Página de la gafa y escena WebXR |
 | `static/room.js` | Sala, carteles, pizarra, botonera y radio (compartido con el dashboard) |
 | `static/audio.js` | Radio lo-fi generada con Web Audio y grito del jumpscare |

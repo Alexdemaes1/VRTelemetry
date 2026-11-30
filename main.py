@@ -24,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 
 from datasets import build_datasets, dataset_csv, read_recordings
 from demo_data import demo_packets
+from gallery import PosterImageError, gallery_state, save_upload, select_poster, uploaded_image_path
 from recordings import append_packet, capture_packet, recorded_packets
 
 app = FastAPI(title="XR DATA LAB v5")
@@ -34,6 +35,9 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,20}$")
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MAX_MSG_BYTES = 32_000      # un paquete normal ocupa ~1,5 KB
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
+MAX_POSTER_SELECTION_BYTES = 1024
+MAX_POSTER_UPLOAD_BYTES = 10 * 1024 * 1024
+POSTER_MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/octet-stream"}
 LOG_EVERY = 300             # imprime en el log 1 de cada N paquetes
 EVENTS_KEEP = 20_000        # eventos guardados por gafa (copia de seguridad)
 CSV_NAMES = {"positions": "posiciones.csv", "displacements": "desplazamientos.csv"}
@@ -97,6 +101,77 @@ async def home():
 @app.get("/dashboard")
 async def dashboard():
     return FileResponse(HERE / "dashboard.html")
+
+
+@app.get("/shitpost")
+def gallery_page():
+    return FileResponse(HERE / "gallery.html")
+
+
+@app.get("/api/galeria")
+def get_gallery():
+    return JSONResponse(gallery_state(), headers=NO_CACHE)
+
+
+async def read_gallery_body(request: Request, limit: int, detail: str) -> bytearray:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, detail, headers=NO_CACHE)
+        body.extend(chunk)
+    return body
+
+
+@app.post("/api/galeria")
+async def select_gallery_poster(request: Request):
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise HTTPException(415, "La selección debe enviarse en JSON", headers=NO_CACHE)
+    body = await read_gallery_body(request, MAX_POSTER_SELECTION_BYTES, "La selección es demasiado larga")
+    try:
+        data = json.loads(body)
+    except ValueError as error:
+        raise HTTPException(400, "La selección debe ser un objeto JSON", headers=NO_CACHE) from error
+    if not isinstance(data, dict) or data.keys() != {"poster_id"}:
+        raise HTTPException(422, "Indica el campo poster_id en la selección", headers=NO_CACHE)
+    poster_id = data["poster_id"]
+    if poster_id is not None and not isinstance(poster_id, str):
+        raise HTTPException(422, "El póster elegido no está en la galería", headers=NO_CACHE)
+    try:
+        state = await run_in_threadpool(select_poster, poster_id)
+    except ValueError as error:
+        raise HTTPException(422, str(error), headers=NO_CACHE) from error
+    except OSError as error:
+        log(f"[AVISO] no se pudo guardar el póster: {error}")
+        raise HTTPException(503, "No se pudo guardar la selección del póster", headers=NO_CACHE) from error
+    return JSONResponse(state, headers=NO_CACHE)
+
+
+@app.post("/api/galeria/imagenes", status_code=201)
+async def upload_gallery_poster(request: Request):
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type not in POSTER_MEDIA_TYPES:
+        raise HTTPException(415, "Elige una imagen JPEG, PNG, WebP o GIF", headers=NO_CACHE)
+    body = await read_gallery_body(request, MAX_POSTER_UPLOAD_BYTES, "La imagen supera los 10 MiB")
+    try:
+        state = await run_in_threadpool(save_upload, body, request.headers.get("x-poster-name", ""))
+    except PosterImageError as error:
+        raise HTTPException(422, str(error), headers=NO_CACHE) from error
+    except OSError as error:
+        log(f"[AVISO] no se pudo guardar la imagen: {error}")
+        raise HTTPException(503, "No se pudo guardar la imagen", headers=NO_CACHE) from error
+    return JSONResponse(state, status_code=201, headers=NO_CACHE)
+
+
+@app.get("/api/galeria/imagenes/{poster_id}.webp")
+def gallery_image(poster_id: str):
+    path = uploaded_image_path(poster_id)
+    if path is None:
+        raise HTTPException(404, "No se encontró la imagen")
+    return FileResponse(path, media_type="image/webp", headers={
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 def dataset_page(page: str, title: str) -> HTMLResponse:
