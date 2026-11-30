@@ -352,7 +352,7 @@ setGlobalMode(globalMode);
 function clearInk(h) { h.strokes.length = 0; h.inking = false; h.inkDirty = true; }
 
 // ───────────────────────────── Datos que llegan ─────────────────────────────
-const CSV_HEAD = ['iso_time', 'server_time', 'device_id', 'seq', 't_device', 'head_x', 'head_y', 'head_z', 'head_qx', 'head_qy', 'head_qz', 'head_qw'];
+const CSV_HEAD = ['iso_time', 'server_time', 'device_id', 'session_id', 'seq', 't_device', 'head_x', 'head_y', 'head_z', 'head_qx', 'head_qy', 'head_qz', 'head_qw'];
 for (const s of ['left', 'right']) CSV_HEAD.push(...['x', 'y', 'z', 'qx', 'qy', 'qz', 'qw', 'tip_x', 'tip_y', 'tip_z', 'trigger', 'grip', 'ink'].map((k) => `${s}_${k}`));
 CSV_HEAD.push('events');
 const EV_TXT = {
@@ -369,15 +369,15 @@ const EV_TXT = {
 function renderLabels(d) {
   d.el.querySelector('.labels').innerHTML = [...'0123456789'].map((k) => `<span><b>${k}</b>${d.labels[k]}</span>`).join('');
 }
-function onEvents(d, events) {
+function onEvents(d, events, legacyCounts) {
   for (const e of events) {
-    if (e.type === 'label' && e.label in d.labels) d.labels[e.label]++;
+    if (legacyCounts && e.type === 'label' && Object.hasOwn(d.labels, e.label)) d.labels[e.label]++;
     if (e.type === 'jumpscare') d.scareT = performance.now();
     d.events.unshift({ at: new Date(), e });
   }
   if (!events.length) return;
   d.events.length = Math.min(d.events.length, 8);
-  renderLabels(d);
+  if (legacyCounts) renderLabels(d);
   d.el.querySelector('.feed').innerHTML = d.events.map(({ at, e }) =>
     `<li><span class="muted">${at.toLocaleTimeString()}</span> ${(EV_TXT[e.type] || ((x) => esc(x.type)))(e)}</li>`).join('');
 }
@@ -395,10 +395,14 @@ function ingest(dev, meta = {}) {
   placeObjs(d, dev.objs);
   const st = dev.stats || {};
   if (num(st.labels) && st.labels !== d.labelsShown) { d.labelsShown = st.labels; d.objs.keypad.setHeader(st.labels); }
+  if (st.label_counts && Object.keys(d.labels).some((key) => num(st.label_counts[key]) && d.labels[key] !== st.label_counts[key])) {
+    for (const key of Object.keys(d.labels)) if (num(st.label_counts[key])) d.labels[key] = st.label_counts[key];
+    renderLabels(d);
+  }
   if (typeof st.radio === 'string' && st.radio !== d.radioShown) { d.radioShown = st.radio; d.objs.radio.setState(st.radio !== 'OFF', st.radio); }
   if (meta.packet) {
     const ev = Array.isArray(meta.events) ? meta.events : [];
-    onEvents(d, ev);
+    onEvents(d, ev, !st.label_counts);
     for (const e of ev) if (e.type === 'label') d.objs.keypad.press(d.objs.keypad.buttons.find((b) => b.key === e.label) || d.objs.keypad.buttons[0], performance.now() / 1000);
     if (num(dev.seq)) {
       if (d.lastSeq !== null && dev.seq > d.lastSeq + 1) d.lost += dev.seq - d.lastSeq - 1;
@@ -433,7 +437,7 @@ function ingest(dev, meta = {}) {
   }
   // Solo los paquetes reales se graban (los snapshots/avisos de conexión no, así no hay duplicados)
   if (meta.packet && rec.on) {
-    const row = [new Date().toISOString(), num(meta.server_time) ? meta.server_time.toFixed(3) : '', dev.device_id, dev.seq ?? '', dev.t ?? ''];
+    const row = [new Date().toISOString(), num(meta.server_time) ? meta.server_time.toFixed(3) : '', dev.device_id, dev.session_id ?? '', dev.seq ?? '', dev.t ?? ''];
     row.push(...(h ? [h.x, h.y, h.z, h.qx, h.qy, h.qz, h.qw] : Array(7).fill('')));
     for (const side of ['left', 'right']) {
       const c = (dev.controllers || {})[side];

@@ -13,12 +13,21 @@ const TRAIL_LIFE = 1.4;        // segundos que tarda en desvanecerse la estela
 const TRAIL_MAX = 260;         // puntos máximos de la estela por mando
 const INK_MAX = 6000;          // puntos máximos de tinta por mando (luego se borra lo más antiguo)
 const RAY_MAX = 4;             // alcance del rayo para pulsar botones / coger objetos (m)
+const EVENTS_PER_PACKET = 50;  // límite que admite /ws
 const ID_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const HAND_COLORS = { right: new THREE.Color('#0a84ff'), left: new THREE.Color('#ff2d78') };
 const r5 = (v) => Math.round(v * 1e5) / 1e5;
 
 // ───────────────────────────── Red (WebSocket) ─────────────────────────────
-const net = { socket: null, id: '', want: false, acks: 0, rtt: null, sentTimes: [], retry: null, seq: 0 };
+function newSessionId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const net = {
+  socket: null, id: '', want: false, acks: 0, rtt: null, sentTimes: [], retry: null,
+  seq: 0, sessionId: newSessionId(),
+};
 
 function setStatus(text, cls) { const el = $('wsStatus'); el.textContent = text; el.className = cls; }
 
@@ -33,6 +42,11 @@ function openSocket() {
     let d; try { d = JSON.parse(e.data); } catch (_) { return; }
     if (d.ack === undefined) return;
     net.acks = d.ack;
+    if (typeof d.recorded === 'boolean') {
+      const archive = $('archiveStatus');
+      archive.textContent = d.recorded ? 'Guardado' : 'Error de guardado';
+      archive.className = d.recorded ? 'ok' : 'bad';
+    }
     if (typeof d.t === 'number') {
       const rtt = performance.now() - d.t;
       net.rtt = net.rtt == null ? rtt : net.rtt * 0.85 + rtt * 0.15;
@@ -50,15 +64,19 @@ function connectDevice() {
   if (!ID_RE.test(id)) { alert('Identificador no válido. Usa algo como Q01 (letras, números, guion).'); return; }
   $('deviceId').value = id;
   try { localStorage.setItem('quest_device_id', id); } catch (_) {}
+  if (net.id && net.id !== id) resetCapture();
   net.id = id; net.want = true; net.acks = 0; net.rtt = null;
+  clearTimeout(net.retry);
   $('activeDevice').textContent = id;
+  $('archiveStatus').textContent = '—';
+  $('archiveStatus').className = '';
   openSocket();
 }
 
 function sendPacket(packet) {
   const ws = net.socket;
   if (!ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 65536) return false;
-  ws.send(JSON.stringify(packet));
+  try { ws.send(JSON.stringify(packet)); } catch (_) { return false; }
   const now = performance.now();
   net.sentTimes.push(now);
   while (net.sentTimes.length && now - net.sentTimes[0] > 1000) net.sentTimes.shift();
@@ -103,6 +121,7 @@ audio.onchange = (on, name) => radio.setState(on, name);
 const radioPhys = { vy: 0 };
 const labelCounts = Object.fromEntries([...'0123456789'].map((k) => [k, 0]));
 let labelTotal = 0;
+let lastLabel = null;
 
 // ───────────────────────────── Cintas de luz ─────────────────────────────
 // Una "cinta" es una tira de triángulos que siempre mira hacia los ojos.
@@ -183,7 +202,7 @@ function makeHand(name) {
     halo: new Ribbon(TRAIL_MAX, color, 0.16),
     trailRib: new Ribbon(TRAIL_MAX, color, 0.9),
     inkRib: new Ribbon(INK_MAX, color.clone().multiplyScalar(0.8), 1),
-    trail: [], ink: [], inkDirty: true, inking: false,
+    trail: [], ink: [], inkDirty: true, inking: false, hasCompletedStroke: false,
     active: false, data: null, tipPos: new THREE.Vector3(), lastTip: null, speed: 0,
     trigger: 0, squeeze: 0, prev3: false, prev4: false, prev5: false, trigDown: false, sqDown: false, busy: false,
     clears: 0, source: null,
@@ -193,12 +212,45 @@ function makeHand(name) {
 }
 const hands = { left: makeHand('left'), right: makeHand('right') };
 
+function resetCapture() {
+  net.sessionId = newSessionId();
+  net.seq = 0;
+  evSeq = 0;
+  evq.length = 0;
+  labelTotal = 0;
+  lastLabel = null;
+  for (const digit of Object.keys(labelCounts)) labelCounts[digit] = 0;
+  for (const h of Object.values(hands)) {
+    h.inking = false;
+    clearInk(h);
+  }
+  keypad.setHeader(labelTotal);
+}
+
+const tipCoords = (p) => ({ x: r5(p.x), y: r5(p.y), z: r5(p.z) });
+
+function finishStroke(h, tip = h.tipPos) {
+  if (!h.inking) return;
+  h.inking = false;
+  if (tip) {
+    h.hasCompletedStroke = true;
+    emit('stroke_end', { hand: h.name, tip: tipCoords(tip) });
+  } else {
+    const start = h.ink.findLastIndex((point) => point.brk);
+    h.ink.length = Math.max(0, start);
+    h.inkDirty = true;
+    emit('stroke_end', { hand: h.name, lost: true });
+  }
+}
+
 function clearInk(h) {
-  if (h.inking) { h.inking = false; emit('stroke_end', { hand: h.name }); }
+  finishStroke(h, h.ink[h.ink.length - 1]?.p ?? h.tipPos);
+  h.hasCompletedStroke = false;
   h.ink.length = 0; h.inkDirty = true; h.clears++;
 }
 function clearAll(reason, hand) {
   for (const h of Object.values(hands)) clearInk(h);
+  lastLabel = null;
   emit('clear', { hand, reason });
 }
 function pulse(h, intensity, ms) {
@@ -210,9 +262,19 @@ function pressKey(b, hand) {
   const now = performance.now() / 1000;
   keypad.press(b, now);
   if (b.key === 'BORRAR') { clearAll('keypad', hand); return; }
-  labelCounts[b.key]++; labelTotal++;
+  const hasInk = Object.values(hands).some((h) => h.inking || h.hasCompletedStroke);
+  for (const h of Object.values(hands)) clearInk(h);
+  if (hasInk) {
+    lastLabel = b.key;
+    labelCounts[b.key]++;
+    labelTotal++;
+  } else if (lastLabel !== null && lastLabel !== b.key) {
+    labelCounts[lastLabel]--;
+    lastLabel = b.key;
+    labelCounts[b.key]++;
+  }
   emit('label', { label: b.key, hand });
-  clearAll('label', hand);
+  emit('clear', { hand, reason: 'label' });
   keypad.setHeader(labelTotal);
 }
 function radioClick(hand) {
@@ -330,10 +392,17 @@ function updateHandInput(h, trigger, squeeze, b3, b4, b5) {
     h.trigDown = true;
     if (h.hover && h.hover.mesh.userData.button) { pressKey(h.hover.mesh.userData.button, h.name); h.busy = true; pulse(h, 0.5, 40); }
     else if (h.hover && h.hover.obj === radio.group) { radioClick(h.name); h.busy = true; pulse(h, 0.3, 30); }
-    else { h.inking = true; h.ink.push({ p: h.tipPos.clone(), brk: true }); h.inkDirty = true; emit('stroke_start', { hand: h.name }); pulse(h, 0.25, 25); }
+    else {
+      lastLabel = null;
+      h.inking = true;
+      h.ink.push({ p: h.tipPos.clone(), brk: true });
+      h.inkDirty = true;
+      emit('stroke_start', { hand: h.name, tip: tipCoords(h.tipPos) });
+      pulse(h, 0.25, 25);
+    }
   } else if (h.trigDown && trigger < 0.35) {
     h.trigDown = false; h.busy = false;
-    if (h.inking) { h.inking = false; emit('stroke_end', { hand: h.name }); }
+    finishStroke(h);
   }
   if (h.inking) {
     const last = h.ink[h.ink.length - 1];
@@ -348,7 +417,12 @@ function updateHandInput(h, trigger, squeeze, b3, b4, b5) {
   else if (h.sqDown && squeeze < 0.4) { h.sqDown = false; releaseGrab(h); }
   followGrab(h);
 
-  if (b4 && !h.prev4) { clearInk(h); emit('clear', { hand: h.name, reason: 'button' }); pulse(h, 0.6, 60); }
+  if (b4 && !h.prev4) {
+    clearInk(h);
+    lastLabel = null;
+    emit('clear', { hand: h.name, reason: 'button' });
+    pulse(h, 0.6, 60);
+  }
   if (b5 && !h.prev5) panel.mesh.visible = !panel.mesh.visible;
   if (b3 && !h.prev3) scare.trigger(performance.now() / 1000);
   h.prev3 = b3; h.prev4 = b4; h.prev5 = b5;
@@ -379,7 +453,7 @@ function updateHandVisuals(h, now, dt) {
     if (!last || last.p.distanceTo(h.tipPos) > 0.0015) h.trail.push({ p: h.tipPos.clone(), t: now, brk: false });
   } else {
     h.lastTip = null;
-    if (h.inking) { h.inking = false; emit('stroke_end', { hand: h.name, lost: true }); }
+    finishStroke(h, null);
     h.trigDown = false; h.laser.visible = h.dot.visible = false;
     if (h.grab) releaseGrab(h);
   }
@@ -464,26 +538,17 @@ function xrUpdate(frame, now) {
     const p = pose.transform.position, o = pose.transform.orientation;
     head.pos.set(p.x, p.y, p.z); head.quat.set(o.x, o.y, o.z, o.w);
   }
-  const seen = { left: false, right: false };
+  for (const h of Object.values(hands)) h.active = false;
   for (const src of session.inputSources) {
     const h = hands[src.handedness];
     if (!h || !src.gripSpace) continue;
     const grip = frame.getPose(src.gripSpace, ref);
     const ray = frame.getPose(src.targetRaySpace, ref);
     if (!grip) continue;
-    seen[src.handedness] = true; h.active = true; h.source = src;
+    h.active = true; h.source = src;
     h.body.matrix.fromArray(grip.transform.matrix); h.body.matrixWorldNeedsUpdate = true;
     h.gripM.fromArray(grip.transform.matrix);
     const gp = grip.transform.position, go = grip.transform.orientation;
-    let trigger = 0, squeeze = 0, b3 = false, b4 = false, b5 = false;
-    const pad = src.gamepad;
-    if (pad) {
-      trigger = pad.buttons[0] ? pad.buttons[0].value : 0;
-      squeeze = pad.buttons[1] ? pad.buttons[1].value : 0;
-      b3 = !!(pad.buttons[3] && pad.buttons[3].pressed); // pulsar el joystick
-      b4 = !!(pad.buttons[4] && pad.buttons[4].pressed);
-      b5 = !!(pad.buttons[5] && pad.buttons[5].pressed);
-    }
     // Punta del "pincel": un poco por delante del origen del rayo del mando
     if (ray) {
       const rp = ray.transform.position, ro = ray.transform.orientation;
@@ -492,10 +557,20 @@ function xrUpdate(frame, now) {
       h.rayO.set(rp.x, rp.y, rp.z); h.rayD.copy(_fwd); h.rayOk = true;
     } else { h.tipPos.set(gp.x, gp.y, gp.z); h.rayOk = false; }
     h.data = { x: gp.x, y: gp.y, z: gp.z, qx: go.x, qy: go.y, qz: go.z, qw: go.w };
-    updateHandInput(h, trigger, squeeze, b3, b4, b5);
   }
-  for (const k of ['left', 'right']) if (!seen[k]) { hands[k].active = false; hands[k].data = null; }
-  for (const h of Object.values(hands)) h.body.visible = h.active;
+  for (const h of Object.values(hands)) {
+    h.body.visible = h.active;
+    if (!h.active) {
+      h.data = null;
+      finishStroke(h, null);
+    }
+  }
+  for (const h of Object.values(hands)) {
+    if (!h.active) continue;
+    const buttons = h.source.gamepad?.buttons ?? [];
+    updateHandInput(h, buttons[0]?.value ?? 0, buttons[1]?.value ?? 0,
+      !!buttons[3]?.pressed, !!buttons[4]?.pressed, !!buttons[5]?.pressed);
+  }
 }
 
 function deskUpdate(now) {
@@ -587,17 +662,20 @@ renderer.setAnimationLoop((time, frame) => {
           tx: r5(h.tipPos.x), ty: r5(h.tipPos.y), tz: r5(h.tipPos.z),
           trigger: r5(h.trigger), squeeze: r5(h.squeeze), ink: h.inking, speed: r5(h.speed) };
       }
+      const events = evq.slice(0, EVENTS_PER_PACKET);
       const ok = sendPacket({
         t: Math.round(performance.now() * 10) / 10,
         seq: net.seq + 1,
+        session_id: net.sessionId,
         head: { x: r5(head.pos.x), y: r5(head.pos.y), z: r5(head.pos.z), qx: r5(head.quat.x), qy: r5(head.quat.y), qz: r5(head.quat.z), qw: r5(head.quat.w) },
         controllers,
-        events: evq.slice(),
+        events,
         objs: { board: pose7(board), keypad: pose7(keypad.group), radio: pose7(radio.group) },
         stats: { mode: inXR ? 'xr' : 'sim', fps, hz: sendHz(), rtt: net.rtt == null ? null : Math.round(net.rtt),
-          clears: { left: hands.left.clears, right: hands.right.clears }, labels: labelTotal, radio: audio.stationName },
+          clears: { left: hands.left.clears, right: hands.right.clears },
+          labels: labelTotal, label_counts: labelCounts, radio: audio.stationName },
       });
-      if (ok) { net.seq++; evq.length = 0; }
+      if (ok) { net.seq++; evq.splice(0, events.length); }
     }
     // reloj de envío estable (≈60/s reales aunque la gafa pinte a 72/90 fps)
     lastSend = Math.max(lastSend + interval, time - interval);
@@ -628,7 +706,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointerup', () => { desk.down = false; });
 canvas.addEventListener('pointerleave', () => { desk.down = false; desk.hoverBtn = null; });
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.repeat || e.target.tagName === 'INPUT') return;
   if (e.key === 'c' || e.key === 'C') { clearAll('keyboard', 'right'); }
   if (e.key >= '0' && e.key <= '9') { const b = keypad.buttons.find((x) => x.key === e.key); audio.init(); pressKey(b, 'right'); }
   if (e.key === 'r' || e.key === 'R') radioClick('right');

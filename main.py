@@ -4,9 +4,8 @@ Hace de "repetidor": recibe la telemetría de cada Meta Quest por /ws y la reenv
 a los dashboards conectados por /dashboard-ws. Un dashboard puede suscribirse a
 todas las gafas (modo profesor) o solo a una (/dashboard-ws?device=Q03, modo grupo).
 
-Guarda en memoria solo el último estado de cada gafa y, como copia de seguridad
-ligera, los últimos eventos (inicio/fin de trazo, etiqueta…). Las muestras NO se
-guardan aquí: las graba el dashboard en el portátil de cada grupo.
+Guarda el último estado de cada gafa en memoria. Archiva las muestras de dibujo
+y los eventos para reconstruir los CSV de entrenamiento después de la sesión.
 """
 
 import asyncio
@@ -15,19 +14,30 @@ import re
 import time
 from collections import deque
 from pathlib import Path
+from string import Template
+from uuid import uuid4
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+from datasets import build_datasets, dataset_csv, read_recordings
+from demo_data import demo_packets
+from recordings import append_packet, capture_packet, recorded_packets
 
 app = FastAPI(title="XR DATA LAB v5")
 HERE = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,20}$")
+SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MAX_MSG_BYTES = 32_000      # un paquete normal ocupa ~1,5 KB
+MAX_IMPORT_BYTES = 64 * 1024 * 1024
 LOG_EVERY = 300             # imprime en el log 1 de cada N paquetes
 EVENTS_KEEP = 20_000        # eventos guardados por gafa (copia de seguridad)
+CSV_NAMES = {"positions": "posiciones.csv", "displacements": "desplazamientos.csv"}
+NO_CACHE = {"Cache-Control": "no-store"}
 
 devices: dict[str, dict] = {}
 event_log: dict[str, deque] = {}
@@ -49,6 +59,7 @@ def public_state(device_id: str) -> dict:
         "message_number": d.get("message_number", 0),
         "server_hz": round(d.get("server_hz", 0.0), 1),
         "duplicate": d.get("connections", 0) > 1,
+        "session_id": d.get("session_id"),
         "seq": d.get("seq"),
         "t": d.get("t"),
         "head": d.get("head"),
@@ -88,6 +99,90 @@ async def dashboard():
     return FileResponse(HERE / "dashboard.html")
 
 
+def dataset_page(page: str, title: str) -> HTMLResponse:
+    template = Template((HERE / "demo.html").read_text(encoding="utf-8"))
+    return HTMLResponse(template.substitute(page=page, title=title))
+
+
+@app.get("/demo", response_class=HTMLResponse)
+def demo():
+    return dataset_page("explorer", "Explorador de trazos")
+
+
+@app.get("/procesar-csv", response_class=HTMLResponse)
+def process_csv():
+    return dataset_page("import", "Procesar CSV")
+
+
+def load_dataset(source: str) -> dict:
+    if source == "demo":
+        return build_datasets(demo_packets())
+    if source == "recorded":
+        try:
+            return build_datasets(recorded_packets())
+        except OSError as error:
+            log(f"[AVISO] no se pudo leer el registro: {error}")
+            raise HTTPException(503, "No se pudo leer el registro de capturas") from error
+    raise HTTPException(404, "Origen de datos no válido")
+
+
+def read_imported_dataset(body: bytearray) -> dict:
+    try:
+        data = json.loads(body)
+    except ValueError as error:
+        raise HTTPException(400, "La solicitud debe contener los archivos en JSON") from error
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        raise HTTPException(400, "Indica los CSV de telemetría que quieres importar")
+    try:
+        return build_datasets(read_recordings(data["files"]))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+async def import_dataset(request: Request) -> dict:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_IMPORT_BYTES:
+            raise HTTPException(413, "La importación supera el límite de 64 MiB por solicitud")
+        body.extend(chunk)
+    return await run_in_threadpool(read_imported_dataset, body)
+
+
+def check_csv_kind(kind: str) -> None:
+    if kind not in CSV_NAMES:
+        raise HTTPException(404, "Tipo de CSV no válido")
+
+
+def csv_response(result: dict, kind: str) -> Response:
+    return Response(dataset_csv(result, kind), media_type="text/csv", headers={
+        **NO_CACHE,
+        "Content-Disposition": f'attachment; filename="{CSV_NAMES[kind]}"',
+    })
+
+
+@app.get("/api/datasets/{source}")
+def get_dataset(source: str):
+    return JSONResponse(load_dataset(source), headers=NO_CACHE)
+
+
+@app.get("/api/datasets/{source}/{kind}.csv")
+def get_dataset_csv(source: str, kind: str):
+    check_csv_kind(kind)
+    return csv_response(load_dataset(source), kind)
+
+
+@app.post("/api/datasets/import")
+async def post_import_dataset(request: Request):
+    return JSONResponse(await import_dataset(request), headers=NO_CACHE)
+
+
+@app.post("/api/datasets/import/{kind}.csv")
+async def post_import_dataset_csv(request: Request, kind: str):
+    check_csv_kind(kind)
+    result = await import_dataset(request)
+    return await run_in_threadpool(csv_response, result, kind)
+
+
 @app.get("/health")
 async def health():
     return {"ok": True, "devices": len(devices), "dashboards": len(dashboard_clients)}
@@ -111,22 +206,25 @@ async def xr_ws(websocket: WebSocket):
     global _conn_seq
     device_id = websocket.query_params.get("device_id", "").strip()
     client_kind = "sim" if websocket.query_params.get("client") == "sim" else "xr"
-    if not ID_RE.match(device_id):
+    if not ID_RE.fullmatch(device_id):
         await websocket.close(code=1008)
         return
 
+    device_id = device_id.upper()
     await websocket.accept()
     _conn_seq += 1
     conn_id = _conn_seq
+    legacy_session = f"legacy-{uuid4().hex}"
 
     d = devices.setdefault(device_id, {"message_number": 0, "connections": 0})
     d.update(connected=True, last_seen=time.time(), conn_id=conn_id, client=client_kind,
-             message_number=0, server_hz=0.0, head=None, controllers={}, stats={})
+             message_number=0, server_hz=0.0, head=None, controllers={}, stats={}, session_id=None)
     d["connections"] = d.get("connections", 0) + 1
     evlog = event_log.setdefault(device_id, deque(maxlen=EVENTS_KEEP))
 
     counter = 0
     last_t = time.time()
+    recording_failed = False
     try:
         if d["connections"] > 1:
             log(f"[AVISO] {device_id}: hay {d['connections']} conexiones con el mismo ID")
@@ -151,8 +249,11 @@ async def xr_ws(websocket: WebSocket):
                 inst = 1.0 / dt
                 d["server_hz"] = inst if counter < 3 else 0.9 * d.get("server_hz", inst) + 0.1 * inst
 
+            session_id = data.get("session_id")
+            if not isinstance(session_id, str) or not SESSION_RE.fullmatch(session_id):
+                session_id = legacy_session
             d.update(connected=True, last_seen=now, message_number=counter, conn_id=conn_id,
-                     seq=data.get("seq"), t=data.get("t"),
+                     seq=data.get("seq"), t=data.get("t"), session_id=session_id,
                      head=data.get("head"), controllers=data.get("controllers") or {},
                      objs=data.get("objs") or d.get("objs") or {},
                      stats=data.get("stats") or {})
@@ -162,7 +263,20 @@ async def xr_ws(websocket: WebSocket):
                 events = []
             events = [e for e in events if isinstance(e, dict)][:50]
             for e in events:
-                evlog.append({"server_time": now, **e})
+                evlog.append({**e, "server_time": now})
+
+            ack = {"ack": counter, "t": data.get("t"), "server_time": now}
+            recorded = capture_packet(device_id, session_id, data, events, now)
+            if recorded is not None:
+                try:
+                    append_packet(recorded)
+                    ack["recorded"] = True
+                    recording_failed = False
+                except OSError as error:
+                    ack["recorded"] = False
+                    if not recording_failed:
+                        log(f"[AVISO] {device_id}: no se pudo archivar la captura: {error}")
+                    recording_failed = True
 
             if counter == 1 or counter % LOG_EVERY == 0:
                 h = d["head"] or {}
@@ -176,8 +290,7 @@ async def xr_ws(websocket: WebSocket):
                     log(f"{device_id} etiqueta {e.get('label')}")
 
             # ACK: devolvemos el reloj del cliente para que la gafa mida la latencia (RTT)
-            await websocket.send_text(json.dumps(
-                {"ack": counter, "t": data.get("t"), "server_time": now}, separators=(",", ":")))
+            await websocket.send_text(json.dumps(ack, separators=(",", ":")))
             # "packet": true marca un paquete real (el dashboard solo graba estos, sin duplicados)
             await broadcast(device_id, {"type": "device_update", "packet": True, "server_time": now,
                                         "events": events, "device": public_state(device_id)})

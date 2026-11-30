@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es" data-page="$page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XR Data Lab · $title</title>
+  <link rel="stylesheet" href="/static/demo.css">
+  <script type="module" src="/static/demo.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">XR</span> Data Lab</a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro">
+      <div class="intro-copy explorer-only">
+        <h1>Del trazo <span>al dataset</span></h1>
+        <p>Explora números dibujados en el aire y descarga sus posiciones y desplazamientos para entrenar un modelo.</p>
+      </div>
+      <div class="intro-copy import-only">
+        <h1>Procesar <span>CSV</span></h1>
+        <p>Importa los CSV crudos del panel de telemetría para reconstruir los dibujos y exportar los datasets. Puedes seleccionar varias partes a la vez.</p>
+      </div>
+      <div class="source-picker">
+        <div class="explorer-only">
+          <span class="field-label">Origen de los datos</span>
+          <div class="segments sources" role="group" aria-label="Origen de los datos">
+            <button type="button" data-source="demo" aria-pressed="true">Ejemplo</button>
+            <button type="button" data-source="recorded" aria-pressed="false">Capturas</button>
+          </div>
+        </div>
+        <div class="import-only">
+          <button type="button" class="file-button" id="choose-files">Seleccionar CSV crudos</button>
+          <input type="file" id="files" accept=".csv,text/csv" multiple hidden>
+        </div>
+        <div class="source-status">
+          <span id="status" role="status"></span>
+          <button type="button" id="refresh" class="text-button" hidden>Actualizar</button>
+        </div>
+      </div>
+    </section>
+
+    <dl class="metrics" aria-label="Resumen de la captura">
+      <div><dd id="drawing-count">—</dd><dt>Dibujos etiquetados</dt></div>
+      <div><dd id="point-count">—</dd><dt>Posiciones registradas</dt></div>
+      <div><dd id="duplicate-count">—</dd><dt>Duplicados ignorados</dt></div>
+      <div><dd id="correction-count">—</dd><dt>Etiquetas corregidas</dt></div>
+    </dl>
+
+    <div class="workspace">
+      <aside class="panel catalog" aria-labelledby="catalog-title">
+        <div class="panel-heading">
+          <h2 id="catalog-title">Dibujos</h2>
+          <span id="device-count" class="muted"></span>
+        </div>
+        <ul id="drawing-list"></ul>
+        <p id="catalog-empty" class="empty-message" hidden>
+          <span class="explorer-only">Los dibujos aparecerán aquí al clasificarlos.</span>
+          <span class="import-only">Los dibujos etiquetados de los CSV aparecerán aquí.</span>
+        </p>
+      </aside>
+
+      <section class="panel trajectory" aria-labelledby="trajectory-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="trajectory-title">Trayectoria del pincel</h2>
+            <p id="drawing-meta" class="muted"></p>
+          </div>
+          <div class="segments axis-switch" role="group" aria-label="Plano de la trayectoria">
+            <button type="button" data-plane="xy" aria-pressed="true">XY</button>
+            <button type="button" data-plane="xz" aria-pressed="false">XZ</button>
+            <button type="button" data-plane="yz" aria-pressed="false">YZ</button>
+          </div>
+        </div>
+        <div id="plots" class="plots" hidden>
+          <figure class="plot path-plot">
+            <figcaption><span>Posición en el espacio</span><span class="muted">m</span></figcaption>
+            <canvas id="path" role="img" aria-label="Trayectoria del dibujo seleccionado"></canvas>
+          </figure>
+          <figure class="plot time-plot">
+            <figcaption>
+              <span>Coordenadas en el tiempo</span>
+              <span class="legend" aria-label="Series X, Y y Z"><span>X</span><span>Y</span><span>Z</span></span>
+            </figcaption>
+            <canvas id="timeline" role="img" aria-label="Coordenadas en función del tiempo"></canvas>
+          </figure>
+        </div>
+        <p id="trajectory-empty" class="empty-message" hidden>Selecciona un dibujo para ver su trayectoria.</p>
+        <div id="playback" class="playback" hidden>
+          <button type="button" id="play">Reproducir</button>
+          <input type="range" id="cursor" min="0" max="1" step="1" value="0" aria-label="Tiempo de reproducción en milisegundos">
+          <output id="clock" for="cursor"></output>
+        </div>
+        <p id="label-history" class="label-history" hidden></p>
+      </section>
+    </div>
+
+    <section class="panel datasets" aria-labelledby="datasets-title">
+      <div class="panel-heading exports-heading">
+        <div>
+          <h2 id="datasets-title">Datasets de entrenamiento</h2>
+          <p class="muted">Cada descarga incluye todos los dibujos etiquetados de este origen.</p>
+        </div>
+        <div class="exports">
+          <button type="button" data-download="positions" disabled>Descargar posiciones CSV</button>
+          <button type="button" data-download="displacements" disabled>Descargar desplazamientos CSV</button>
+        </div>
+      </div>
+      <div class="table-toolbar">
+        <div class="segments" role="group" aria-label="Dataset de la vista previa">
+          <button type="button" data-kind="positions" aria-pressed="true">Posiciones</button>
+          <button type="button" data-kind="displacements" aria-pressed="false">Desplazamientos</button>
+        </div>
+        <p id="table-note" class="muted"></p>
+      </div>
+      <p id="dataset-description" class="dataset-description"></p>
+      <div class="table-scroll" tabindex="0" aria-label="Vista previa de los datos">
+        <table id="preview-table">
+          <caption class="sr-only">Primeras filas del dibujo seleccionado</caption>
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
