@@ -27,6 +27,7 @@ function newSessionId() {
 const net = {
   socket: null, id: '', want: false, acks: 0, rtt: null, sentTimes: [], retry: null,
   seq: 0, sessionId: newSessionId(),
+  scareSeen: null, // último jumpscare "para todas" visto en los ACK (null = aún sin referencia)
 };
 
 function setStatus(text, cls) { const el = $('wsStatus'); el.textContent = text; el.className = cls; }
@@ -36,12 +37,16 @@ function openSocket() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws?device_id=${encodeURIComponent(net.id)}`);
   net.socket = ws;
+  net.scareSeen = null; // al (re)conectar no se repite un susto antiguo
   setStatus('CONECTANDO…', 'warn');
   ws.onopen = () => setStatus('CONECTADA', 'ok');
   ws.onmessage = (e) => {
     let d; try { d = JSON.parse(e.data); } catch (_) { return; }
     if (d.ack === undefined) return;
     net.acks = d.ack;
+    const scareId = typeof d.scare === 'number' ? d.scare : 0; // sin campo = aún no ha habido ninguno
+    if (net.scareSeen !== null && scareId !== net.scareSeen) scare.queueRemote();
+    net.scareSeen = scareId;
     if (typeof d.recorded === 'boolean') {
       const archive = $('archiveStatus');
       archive.textContent = d.recorded ? 'Guardado' : 'Error de guardado';
@@ -359,8 +364,11 @@ const scare = (() => {
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }));
   bg.renderOrder = 998; face.renderOrder = 999; bg.visible = face.visible = false;
   scene.add(bg, face);
-  let t0 = -10, last = -10;
-  function trigger(now) {
+  let t0 = -10, last = -10, remotePending = false;
+  // Susto lanzado desde /shitpost: salta en el siguiente fotograma. Es solo visual y sonoro:
+  // el envío de telemetría y la tinta siguen igual mientras dura.
+  function queueRemote() { remotePending = true; }
+  function trigger(now, source) {
     if (now - last < 2) return; last = t0 = now;
     const tex = custom || fallback[Math.floor(Math.random() * fallback.length)];
     face.material.map = tex; face.material.needsUpdate = true;
@@ -368,9 +376,10 @@ const scare = (() => {
     face.scale.set(ar >= 1 ? 1 : ar, ar >= 1 ? 1 / ar : 1, 1);
     audio.init(); audio.scream(soundUrl);
     for (const h of Object.values(hands)) pulse(h, 1.0, 600);
-    emit('jumpscare');
+    emit('jumpscare', source ? { source } : {});
   }
   function update(now) {
+    if (remotePending) { remotePending = false; last = -10; trigger(now, 'remote'); }
     const a = now - t0, on = a >= 0 && a < 1.35;
     bg.visible = face.visible = on;
     if (!on) return;
@@ -383,7 +392,7 @@ const scare = (() => {
     face.position.x += (Math.random() - 0.5) * shake; face.position.y += (Math.random() - 0.5) * shake;
     face.material.opacity = bg.material.opacity = a > 1.1 ? (1.35 - a) / 0.25 : 1;
   }
-  return { trigger, update, setMedia };
+  return { trigger, update, setMedia, queueRemote };
 })();
 
 // Consulta periódica de la galería: jumpscare elegido y canciones de la radio

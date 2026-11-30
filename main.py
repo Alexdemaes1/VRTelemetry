@@ -43,7 +43,12 @@ EVENTS_KEEP = 20_000        # eventos guardados por gafa (copia de seguridad)
 CSV_NAMES = {"positions": "posiciones.csv", "displacements": "desplazamientos.csv"}
 NO_CACHE = {"Cache-Control": "no-store"}
 
+SCARE_COOLDOWN_S = 3.0      # tiempo mínimo entre dos jumpscares lanzados a todas las gafas
+
 devices: dict[str, dict] = {}
+# Jumpscare para todas: el número viaja en cada ACK y cada gafa lo dispara cuando cambia.
+# Así no hace falta escribir en el socket de la gafa desde otra tarea ni tocar los paquetes.
+scare = {"id": 0, "at": 0.0}
 event_log: dict[str, deque] = {}
 # dashboard -> gafa a la que está suscrito (None = todas)
 dashboard_clients: dict[WebSocket, str | None] = {}
@@ -297,6 +302,18 @@ async def get_devices():
     return JSONResponse({k: public_state(k) for k in sorted(devices)})
 
 
+@app.post("/api/jumpscare")
+async def trigger_jumpscare():
+    """Lanza un jumpscare en todas las gafas conectadas (les llega con el siguiente ACK)."""
+    now = time.time()
+    if now - scare["at"] < SCARE_COOLDOWN_S:
+        raise HTTPException(429, "Espera unos segundos entre sustos", headers=NO_CACHE)
+    scare.update(id=scare["id"] + 1, at=now)
+    online = sum(1 for d in devices.values() if d.get("connected"))
+    log(f"[!] jumpscare #{scare['id']} para {online} gafas")
+    return JSONResponse({"scare": scare["id"], "devices": online}, headers=NO_CACHE)
+
+
 @app.get("/events/{device_id}")
 async def get_events(device_id: str):
     """Copia de seguridad: últimos eventos de una gafa (con la hora del servidor)."""
@@ -370,6 +387,8 @@ async def xr_ws(websocket: WebSocket):
                 evlog.append({**e, "server_time": now})
 
             ack = {"ack": counter, "t": data.get("t"), "server_time": now}
+            if scare["id"]:
+                ack["scare"] = scare["id"]
             recorded = capture_packet(device_id, session_id, data, events, now)
             if recorded is not None:
                 try:

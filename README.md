@@ -45,7 +45,7 @@ código, un grito sintetizado y las emisoras generadas; la app funciona igual).
 | Portátil del profe | `https://<app>.onrender.com/dashboard` | Ve todas las gafas y las graba todas (respaldo). |
 | Explorador de datasets | `https://<app>.onrender.com/demo` | Reproduce ejemplos y capturas del servidor, revisa etiquetas y descarga los dos CSV. |
 | Procesar CSV | `https://<app>.onrender.com/procesar-csv` | Importa los CSV crudos del dashboard y genera los dos datasets. |
-| Galería shitpost | `https://<app>.onrender.com/shitpost` | Sube y elige el cartel del taller, la imagen y el sonido del jumpscare y las canciones de la radio. |
+| Galería shitpost | `https://<app>.onrender.com/shitpost` | Sube y elige el cartel del taller, la imagen y el sonido del jumpscare y las canciones de la radio. Con **Lanzar jumpscare** salta a la vez en todas las gafas conectadas, sin cortar el envío de datos. |
 
 Para abrir el explorador, el procesador o la galería, entra directamente en su URL.
 

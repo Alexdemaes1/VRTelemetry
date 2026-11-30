@@ -310,6 +310,23 @@ for (const section of document.querySelectorAll('.gallery-section')) {
   });
 }
 
+// ───────────── jumpscare a todas las gafas ─────────────
+const scareButton = document.getElementById('scare-now');
+const scareStatus = document.getElementById('scare-now-status');
+scareButton.addEventListener('click', async () => {
+  scareButton.disabled = true;
+  try {
+    const response = await fetch('/api/jumpscare', { method: 'POST', cache: 'no-store' });
+    const data = await response.json().catch(() => ({}));
+    scareStatus.textContent = response.ok
+      ? `Enviado a ${data.devices} gafa${data.devices === 1 ? '' : 's'} conectada${data.devices === 1 ? '' : 's'}.`
+      : (typeof data.detail === 'string' ? data.detail : 'No se pudo lanzar.');
+  } catch {
+    scareStatus.textContent = 'Sin conexión con el servidor.';
+  }
+  setTimeout(() => { scareButton.disabled = false; }, 3000); // el servidor exige 3 s entre sustos
+});
+
 retry.addEventListener('click', syncGallery);
 document.addEventListener('visibilitychange', syncGallery);
 setInterval(syncGallery, 3000);

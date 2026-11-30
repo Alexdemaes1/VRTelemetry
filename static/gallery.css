@@ -23,6 +23,19 @@
 .gallery-upload-help { color: var(--muted); font-size: .82rem; line-height: 1.35; }
 .gallery-progress { width: 155px; height: 6px; accent-color: var(--accent); }
 
+.scare-button {
+  min-height: 48px;
+  padding: 10px 20px;
+  border: 1px solid #ff6b6b;
+  border-radius: 8px;
+  background: #ff6b6b;
+  color: #2b0606;
+  font-weight: 800;
+  font-size: 1.05rem;
+}
+.scare-button:hover:not(:disabled) { background: #ff8f8f; }
+.scare-button:disabled { opacity: .6; cursor: wait; }
+
 .gallery-feedback {
   display: flex;
   align-items: baseline;
@@ -204,7 +217,8 @@
 }
 
 /* ───────── secciones (póster, jumpscare, música) ───────── */
-.gallery-section { margin-bottom: 19px; padding: 20px; }
+.gallery-section, .scare-now { margin-bottom: 19px; padding: 20px; }
+.scare-now { border-color: #6b2b33; }
 .section-head {
   display: flex;
   align-items: start;
