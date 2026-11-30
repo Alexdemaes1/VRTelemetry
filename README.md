@@ -33,8 +33,9 @@ botonera con teclas 0–9, eventos y grabación CSV OK). Falta probarlo con gafa
 - [ ] Varias gafas a la vez (Q01, Q02…) sin que se mezclen sus datos.
 - [ ] Abrir un CSV y comprobar que la columna `events` tiene `stroke_start`, `stroke_end` y `label`.
 
-**Opcional** (si hay tiempo): poner `static/jumpscares/house.png` y `static/img/poster_mj_et.jpg`
-(sin ellas salen imágenes genéricas; la app funciona igual).
+**Opcional** (si hay tiempo): subir en `/shitpost` el cartel, la imagen y el sonido del jumpscare
+y alguna canción para la radio (sin nada subido salen el cartel original, una cara generada por
+código, un grito sintetizado y las emisoras generadas; la app funciona igual).
 
 ## Páginas del laboratorio
 | Dónde | URL | Qué hace |
@@ -44,7 +45,7 @@ botonera con teclas 0–9, eventos y grabación CSV OK). Falta probarlo con gafa
 | Portátil del profe | `https://<app>.onrender.com/dashboard` | Ve todas las gafas y las graba todas (respaldo). |
 | Explorador de datasets | `https://<app>.onrender.com/demo` | Reproduce ejemplos y capturas del servidor, revisa etiquetas y descarga los dos CSV. |
 | Procesar CSV | `https://<app>.onrender.com/procesar-csv` | Importa los CSV crudos del dashboard y genera los dos datasets. |
-| Galería shitpost | `https://<app>.onrender.com/shitpost` | Cambia el cartel del taller por una imagen de la galería. |
+| Galería shitpost | `https://<app>.onrender.com/shitpost` | Sube y elige el cartel del taller, la imagen y el sonido del jumpscare y las canciones de la radio. |
 
 Para abrir el explorador, el procesador o la galería, entra directamente en su URL.
 
@@ -143,14 +144,19 @@ al llegar a su segunda muestra.
 
 ## Dentro de VR
 1. **Gatillo** mantenido: dibuja un número (la pizarra con cuadrícula es solo referencia).
-2. Suelta, **apunta a la botonera** (a tu derecha) y pulsa con el gatillo el número que has escrito.
-   La tinta se borra sola. Un número puede tener varios trazos: clasifica al terminarlo.
-3. **Grip**: coge y mueve la pizarra, la botonera o la radio (la radio cae al suelo al soltarla).
-4. **Radio**: apúntala + gatillo = siguiente emisora (OFF → 3 emisoras lo-fi → tus mp3).
-5. **A/X** borra la tinta de ese mando · **B/Y** oculta el panel · **joystick (pulsarlo)**: mejor no.
+2. Suelta, **apunta a la botonera** (a tu derecha) y pulsa con el gatillo lo que has escrito:
+   un número `0`–`9` o un signo de operación `+ − × ÷`. La tinta se borra sola. Un dibujo puede
+   tener varios trazos: clasifica al terminarlo.
+3. **Grip**: coge y mueve la pizarra, la botonera, la radio o el panel de telemetría. Nada se puede
+   meter bajo el suelo (la radio cae al suelo al soltarla). El panel sigue la vista hasta que lo
+   coges: entonces se queda fijo donde lo sueltes. Su botón **FIJAR AQUÍ / SEGUIR VISTA** (gatillo)
+   alterna entre las dos cosas.
+4. **Radio**: apúntala + gatillo = siguiente emisora (OFF → 3 lo-fi → jazz → bossa → synthwave →
+   chiptune → ambient → las canciones subidas en la galería, que suenan seguidas como una lista).
+5. **A/X** borra la tinta de ese mando · **B/Y** oculta el panel · **joystick (pulsarlo)**: susto.
 
-Simulador (sin gafas, en `/`): ratón para dibujar, clic en la botonera o teclas `0`–`9` para
-clasificar, `C` borra, `R` radio, `J` susto.
+Simulador (sin gafas, en `/`): ratón para dibujar, clic en la botonera o teclas `0`–`9`,
+`+ - * /` (o `x`) para clasificar, `C` borra, `R` radio, `J` susto.
 
 ## Datos que se envían
 Se envían unos 20 paquetes/s en reposo y **60/s mientras se dibuja**. Los eventos fuerzan el
@@ -170,8 +176,11 @@ siguiente envío. Esta es la parte de un paquete que se usa para reconstruir el 
 `t` = reloj de la gafa en ms · `seq` = contador de paquetes (huecos = paquetes perdidos) ·
 `x..qw` = pose del mando (grip) · `tx,ty,tz` = punta del pincel (lo que se dibuja).
 
-Eventos (`type`): `stroke_start`, `stroke_end` (gatillo), `label` (`label`: "0"–"9"),
-`clear` (`reason`: label / keypad / button / keyboard), `grab` / `release` (`obj`), `music`, `jumpscare`.
+Eventos (`type`): `stroke_start`, `stroke_end` (gatillo), `label` (`label`: "0"–"9" o un signo
+`+`, `-`, `*`, `/`; en la botonera se ven como + − × ÷), `clear` (`reason`: label / keypad / button /
+keyboard), `grab` / `release` (`obj`: board / keypad / radio / panel), `panel` (`anchored`), `music`,
+`jumpscare`. En los CSV de los datasets la columna `label` lleva el mismo valor, así que una
+expresión reconocida (p. ej. `7`, `*`, `3`) se puede calcular directamente.
 `n` es un contador propio de eventos. Cada página envía un `session_id` que se mantiene al
 reconectar. La exportación asigna un `drawing_id` a cada dibujo que se reconstruye.
 
@@ -189,18 +198,23 @@ Copia de seguridad de los eventos en el servidor (en memoria, se pierde si Rende
 
 ## Personalizar
 
-- **Cartel del taller**. Abre [la galería local](http://127.0.0.1:8000/shitpost) y selecciona una
-  imagen. Para añadir una propia, pulsa **Subir imagen**, elige un JPG, PNG, WebP o GIF de hasta
-  10 MB y selecciona su nueva tarjeta. De los GIF se usa el primer fotograma.
-  **Restaurar original** recupera el cartel del taller.
-  Las gafas, el simulador y el panel del mismo servidor muestran el cambio al cabo de unos
-  segundos en la pared delantera derecha.
-  La selección se guarda en `.poster-selection.json` y las imágenes añadidas se conservan
-  junto a ese archivo. Usa `XR_POSTER_STATE_FILE` para guardar ambos en un volumen persistente.
-- **Jumpscare**: `static/jumpscares/house.png` (+ otras imágenes o sonidos, listados en `manifest.json`).
-  Si no hay imagen, sale una cara generada por código.
-- **Música**: `.mp3` libres de derechos en `static/music/` y en `manifest.json` → `{"tracks": ["x.mp3"]}`.
+Todo se personaliza desde [la galería](http://127.0.0.1:8000/shitpost) (`/shitpost`). Solo se usa
+lo que se sube ahí; no hay imágenes ni canciones predefinidas. Cada archivo subido tiene **Borrar**.
+Las gafas, el simulador y el dashboard del mismo servidor recogen los cambios en unos segundos.
+
+- **Póster del taller** (pared delantera derecha): JPG, PNG, WebP o GIF de hasta 10 MB (de los GIF
+  se usa el primer fotograma). **Póster original** vuelve al cartel de XR Data Lab.
+- **Jumpscare · imagen**: igual que el póster. Sin ninguna elegida sale una cara generada por código.
+- **Jumpscare · sonido**: MP3, OGG, WAV, M4A, WebM o FLAC de hasta 8 MB. Sin ninguno elegido suena
+  un grito sintetizado.
+- **Música de la radio**: canciones de hasta 30 MB (mismos formatos). Cada una es una emisora más y,
+  al acabar, pasa a la siguiente. Las listas de YouTube/Spotify no se pueden usar: no dejan sacar el
+  audio para reproducirlo dentro de la sala, así que hay que subir los archivos.
 - **Póster lejano**: `static/img/poster_mj_et.jpg` (está detrás del usuario, a ~25 m, por el hueco de la pared).
+
+La selección se guarda en `.poster-selection.json` y los archivos subidos en `.gallery-uploads/`,
+junto a ese archivo. Usa `XR_POSTER_STATE_FILE` para guardar ambos en un volumen persistente:
+en el plan gratuito de Render el disco se borra al reiniciar o redesplegar, y con él lo subido.
 
 ## Archivos
 | Archivo | Para qué |
@@ -208,10 +222,10 @@ Copia de seguridad de los eventos en el servidor (en memoria, se pierde si Rende
 | `main.py` + `recordings.py` | Servidor FastAPI y archivo de eventos y muestras |
 | `datasets.py` | Reconstrucción de los dibujos y exportación de los dos CSV |
 | `demo.html` + `static/demo.js` | Explorador de trazos y procesador de CSV |
-| `gallery.html` + `static/gallery.js` | Selector del cartel del taller |
+| `gallery.py` + `gallery.html` + `static/gallery.js` | Galería: subir, elegir y borrar cartel, jumpscare y música |
 | `index.html` + `static/xr.js` | Página de la gafa y escena WebXR |
-| `static/room.js` | Sala, carteles, pizarra, botonera y radio (compartido con el dashboard) |
-| `static/audio.js` | Radio lo-fi generada con Web Audio y grito del jumpscare |
+| `static/room.js` | Sala, carteles, pizarra, botonera (0-9 y + − × ÷) y radio (compartido con el dashboard) |
+| `static/audio.js` | Radio (8 emisoras generadas con Web Audio + canciones subidas) y grito del jumpscare |
 | `dashboard.html` | Vista 3D + grabadora CSV |
 | `requirements.txt`, `render.yaml` | Dependencias y configuración de Render |
 | `docs/` | Contexto del proyecto e informe para los profes |

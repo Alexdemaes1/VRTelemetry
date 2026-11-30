@@ -41,6 +41,21 @@ def raw_file(name, rows, with_session=False):
 
 
 class DatasetTests(unittest.TestCase):
+    def test_operation_symbols_are_labels_and_other_keys_are_ignored(self):
+        packets = []
+        for index, label in enumerate(['+', '-', '*', '/', 'x', '10']):
+            seq, n = index * 3, index * 4
+            packets += [
+                packet(seq + 1, event('stroke_start', n + 1, seq * 10 + 10, tip=tip(0)), x=0, ink=True),
+                packet(seq + 2, event('stroke_end', n + 2, seq * 10 + 20, tip=tip(1)), x=1),
+                packet(seq + 3, event('label', n + 3, seq * 10 + 30, label=label),
+                       event('clear', n + 4, seq * 10 + 30, reason='label')),
+            ]
+        result = build_datasets(packets)
+        self.assertEqual([drawing['label'] for drawing in result['drawings']], ['+', '-', '*', '/'])
+        positions = list(csv.DictReader(io.StringIO(dataset_csv(result, 'positions'))))
+        self.assertEqual([row['label'] for row in positions][::2], ['+', '-', '*', '/'])
+
     def test_two_strokes_share_label_without_a_displacement_between_them(self):
         packets = [
             packet(1, event('stroke_start', 1, 10, tip=tip(0)), x=0, ink=True),

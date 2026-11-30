@@ -8,3 +8,4 @@ venv/
 /.poster-selection.json
 /.poster-selection.json.*.tmp
 /.poster-uploads/
+/.gallery-uploads/

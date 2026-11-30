@@ -1,1 +1,0 @@
-Deja aqui .mp3 libres de derechos y anadelos a manifest.json ("tracks": ["cancion.mp3"]).

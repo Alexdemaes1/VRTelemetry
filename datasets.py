@@ -14,6 +14,8 @@ DEVICE_ID = re.compile(r'[A-Za-z0-9_-]{1,20}')
 SESSION_ID = re.compile(r'[A-Za-z0-9_-]{1,80}')
 CSV_COLUMNS = ('drawing_id', 'device_id', 'session_id', 'label', 'stroke', 'hand', 'sample', 't_ms')
 LEGACY_ENDPOINT_MS = 50
+# Dígitos y signos de operación (la botonera los muestra como + − × ÷).
+LABELS = frozenset('0123456789+-*/')
 
 
 def _number(value):
@@ -188,7 +190,7 @@ def _process_packet(capture, packet, drawings, stats):
         elif kind == 'label':
             raw_label = event.get('label')
             label = str(raw_label)
-            if len(label) == 1 and label in '0123456789':
+            if label in LABELS:
                 # La app antigua emitía la etiqueta antes de cerrar la tinta
                 # activa. Esos cierres, si están en el mismo paquete, le pertenecen.
                 for following_index in range(index + 1, len(events)):

@@ -3,7 +3,7 @@
 // + radio lo-fi + panel de telemetría. Todo el render ocurre en la Quest: el servidor solo
 // recibe paquetes (20/s en reposo, 60/s mientras se dibuja) con EVENTOS intercalados.
 import * as THREE from 'three';
-import { buildRoom, makeBoard, makeKeypad, makeRadio, DEFAULT_POSES, RADIO_HALF_H, canvasTexture } from './room.js';
+import { buildRoom, makeBoard, makeKeypad, makeRadio, DEFAULT_POSES, RADIO_HALF_H, canvasTexture, LABEL_KEYS, OPERATORS, glyph } from './room.js';
 import { AudioKit } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -119,7 +119,7 @@ for (const [k, o] of Object.entries(objects)) {
 }
 audio.onchange = (on, name) => radio.setState(on, name);
 const radioPhys = { vy: 0 };
-const labelCounts = Object.fromEntries([...'0123456789'].map((k) => [k, 0]));
+const labelCounts = Object.fromEntries(LABEL_KEYS.map((k) => [k, 0]));
 let labelTotal = 0;
 let lastLabel = null;
 
@@ -282,7 +282,8 @@ function radioClick(hand) {
   emit('music', { hand, station: audio.stationName });
 }
 
-// Objetivos del rayo: para el gatillo (botones, radio) y para el grip (pizarra, botonera, radio)
+// Objetivos del rayo: para el gatillo (botones, radio, chincheta del panel) y para el grip
+// (pizarra, botonera, radio y panel). Se rellenan cuando existe el panel (más abajo).
 const trigTargets = [...keypad.buttons.map((b) => b.mesh), ...radio.group.userData.hit];
 const gripTargets = [...board.userData.hit, ...keypad.group.userData.hit, ...radio.group.userData.hit];
 const raycaster = new THREE.Raycaster(); raycaster.far = RAY_MAX;
@@ -290,23 +291,34 @@ function ownerOf(mesh) {
   let o = mesh; while (o && !o.userData.kind) o = o.parent;
   return o;
 }
+function isShown(o) { for (; o; o = o.parent) if (!o.visible) return false; return true; }
 function castRay(h, targets) {
   raycaster.set(h.rayO, h.rayD);
-  const hit = raycaster.intersectObjects(targets, false)[0];
+  const hit = raycaster.intersectObjects(targets, false).find((x) => isShown(x.object)); // el panel puede estar oculto
   return hit ? { mesh: hit.object, point: hit.point, dist: hit.distance, obj: ownerOf(hit.object) } : null;
 }
 const _box = new THREE.Box3(), _m = new THREE.Matrix4(), _q2 = new THREE.Quaternion(), _v2 = new THREE.Vector3(), _sc = new THREE.Vector3();
 
+// Nada se puede meter bajo el suelo: si la caja del objeto baja de y = 0, se sube lo que falte.
+function keepAboveFloor(o) {
+  _box.setFromObject(o, true);
+  if (_box.min.y >= 0) return false;
+  o.position.y -= _box.min.y;
+  return true;
+}
+
 function tryGrab(h) {
   // 1) cerca de la punta del mando  2) si no, lo que señale el rayo
   let obj = null;
-  for (const o of Object.values(objects)) { _box.setFromObject(o).expandByScalar(0.05); if (_box.containsPoint(h.tipPos)) { obj = o; break; } }
+  const near = [...Object.values(objects), ...(isShown(panel.group) ? [panel.group] : [])];
+  for (const o of near) { _box.setFromObject(o).expandByScalar(0.05); if (_box.containsPoint(h.tipPos)) { obj = o; break; } }
   if (!obj && h.rayOk) { const hit = castRay(h, gripTargets); if (hit) obj = hit.obj; }
   if (!obj) return;
   for (const o of Object.values(hands)) if (o !== h && o.grab && o.grab.obj === obj) o.grab = null;
   obj.updateMatrixWorld();
   h.grab = { obj, offset: new THREE.Matrix4().copy(h.gripM).invert().multiply(obj.matrixWorld) };
   if (obj === radio.group) radioPhys.vy = 0;
+  if (obj === panel.group) panel.setAnchored(true); // al moverlo con el grip se queda fijo donde lo sueltes
   emit('grab', { hand: h.name, obj: obj.userData.kind });
   pulse(h, 0.4, 40);
 }
@@ -320,21 +332,27 @@ function followGrab(h) {
   _m.multiplyMatrices(h.gripM, g.offset).decompose(_v2, _q2, _sc);
   g.obj.position.copy(_v2);
   if (g.obj === radio.group) g.obj.quaternion.copy(_q2);
-  else { // pizarra y botonera: siempre verticales y mirando hacia ti
+  else { // pizarra, botonera y panel: siempre verticales y mirando hacia ti
     g.obj.rotation.set(0, Math.atan2(head.pos.x - _v2.x, head.pos.z - _v2.z), 0);
   }
+  keepAboveFloor(g.obj);
 }
 
 // ───────────────────────────── Jumpscare ─────────────────────────────
+// Imagen y sonido salen de la galería (/shitpost). Sin nada elegido: cara dibujada + grito sintetizado.
 const scare = (() => {
-  const imgs = [], sounds = [];
+  let custom = null, customUrl = null, soundUrl = null;
   const loader = new THREE.TextureLoader();
-  const addImg = (url) => loader.load(url, (t) => { t.colorSpace = THREE.SRGBColorSpace; imgs.push(t); }, undefined, () => {});
-  fetch('/static/jumpscares/manifest.json').then((r) => (r.ok ? r.json() : null)).then((m) => {
-    const list = (m && Array.isArray(m.images) ? m.images : ['house.png']);
-    list.forEach((f) => addImg('/static/jumpscares/' + encodeURIComponent(f)));
-    if (m && Array.isArray(m.sounds)) m.sounds.forEach((f) => sounds.push('/static/jumpscares/' + encodeURIComponent(f)));
-  }).catch(() => addImg('/static/jumpscares/house.png'));
+  function setMedia(imageUrl, sound) {
+    soundUrl = sound || null;
+    if (imageUrl === customUrl) return;
+    customUrl = imageUrl || null;
+    if (!customUrl) { custom = null; return; }
+    loader.load(customUrl, (t) => {
+      if (customUrl !== imageUrl) return; // ya se eligió otra mientras cargaba
+      t.colorSpace = THREE.SRGBColorSpace; custom = t;
+    }, undefined, () => {});
+  }
   const fallback = [0, 1, 2].map((v) => canvasTexture(512, 512, (ctx) => drawFace(ctx, v)));
   const bg = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ color: 0x220000, depthTest: false, transparent: true, opacity: 0.92, fog: false }));
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }));
@@ -343,12 +361,11 @@ const scare = (() => {
   let t0 = -10, last = -10;
   function trigger(now) {
     if (now - last < 2) return; last = t0 = now;
-    const pool = imgs.length ? imgs : fallback;
-    const tex = pool[Math.floor(Math.random() * pool.length)];
+    const tex = custom || fallback[Math.floor(Math.random() * fallback.length)];
     face.material.map = tex; face.material.needsUpdate = true;
     const img = tex.image; const ar = img && img.width ? img.width / img.height : 1;
     face.scale.set(ar >= 1 ? 1 : ar, ar >= 1 ? 1 / ar : 1, 1);
-    audio.init(); audio.scream(sounds.length && Math.random() < 0.5 ? sounds[Math.floor(Math.random() * sounds.length)] : null);
+    audio.init(); audio.scream(soundUrl);
     for (const h of Object.values(hands)) pulse(h, 1.0, 600);
     emit('jumpscare');
   }
@@ -365,8 +382,22 @@ const scare = (() => {
     face.position.x += (Math.random() - 0.5) * shake; face.position.y += (Math.random() - 0.5) * shake;
     face.material.opacity = bg.material.opacity = a > 1.1 ? (1.35 - a) / 0.25 : 1;
   }
-  return { trigger, update };
+  return { trigger, update, setMedia };
 })();
+
+// Consulta periódica de la galería: jumpscare elegido y canciones de la radio
+async function syncGallery() {
+  try {
+    const r = await fetch('/api/galeria', { cache: 'no-store' });
+    if (!r.ok) return;
+    const g = await r.json();
+    const byId = (list, id) => (Array.isArray(list) ? list.find((x) => x.id === id) : null);
+    scare.setMedia(byId(g.scare_images, g.scare_image_id)?.url, byId(g.scare_sounds, g.scare_sound_id)?.url);
+    audio.setTracks(g.music);
+  } catch (_) { /* sin galería se queda lo que hubiera */ }
+}
+syncGallery();
+setInterval(syncGallery, 5000);
 function drawFace(ctx, v) {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 512, 512);
   const g = ctx.createRadialGradient(256, 230, 40, 256, 250, 260); g.addColorStop(0, ['#e9e3d0', '#d6d9c4', '#e2cfc9'][v]); g.addColorStop(1, '#2a1a12');
@@ -392,6 +423,7 @@ function updateHandInput(h, trigger, squeeze, b3, b4, b5) {
     h.trigDown = true;
     if (h.hover && h.hover.mesh.userData.button) { pressKey(h.hover.mesh.userData.button, h.name); h.busy = true; pulse(h, 0.5, 40); }
     else if (h.hover && h.hover.obj === radio.group) { radioClick(h.name); h.busy = true; pulse(h, 0.3, 30); }
+    else if (h.hover && h.hover.mesh === panel.pin) { panel.setAnchored(!panel.anchored); h.busy = true; pulse(h, 0.3, 30); }
     else {
       lastLabel = null;
       h.inking = true;
@@ -423,7 +455,10 @@ function updateHandInput(h, trigger, squeeze, b3, b4, b5) {
     emit('clear', { hand: h.name, reason: 'button' });
     pulse(h, 0.6, 60);
   }
-  if (b5 && !h.prev5) panel.mesh.visible = !panel.mesh.visible;
+  if (b5 && !h.prev5) {
+    panel.group.visible = !panel.group.visible;
+    if (!panel.group.visible) for (const o of Object.values(hands)) if (o.grab && o.grab.obj === panel.group) o.grab = null;
+  }
   if (b3 && !h.prev3) scare.trigger(performance.now() / 1000);
   h.prev3 = b3; h.prev4 = b4; h.prev5 = b5;
 
@@ -461,13 +496,41 @@ function updateHandVisuals(h, now, dt) {
 }
 
 // ───────────────────────────── Panel de telemetría (HUD en el mundo) ─────────────────────────────
+// Por defecto sigue la vista (abajo a la izquierda). Con el grip se coge y se queda fijo donde lo
+// sueltes, como la pizarra o la botonera. La chincheta (gatillo) alterna entre fijo y seguir la vista.
+const PANEL_W = 0.56, PANEL_H = PANEL_W * 700 / 1024;
 const panel = (() => {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 700;
   const ctx = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56 * 700 / 1024),
+  const group = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false }));
-  scene.add(mesh);
+  group.add(mesh);
+  const handle = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.16, 4, 10), new THREE.MeshLambertMaterial({ color: 0x5d6b80 }));
+  handle.rotation.z = Math.PI / 2; handle.position.y = PANEL_H / 2 + 0.035; group.add(handle);
+  const pinTex = canvasTexture(256, 96, () => {});
+  const pin = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.045), new THREE.MeshBasicMaterial({ map: pinTex, transparent: true, fog: false }));
+  pin.position.set(PANEL_W / 2 - 0.07, PANEL_H / 2 + 0.035, 0.002); group.add(pin);
+  group.userData = { kind: 'panel', hit: [mesh, handle, pin] };
+  scene.add(group);
+  let anchored = false, pinHover = null;
+  function drawPin(hover) {
+    if (pinHover === hover) return; pinHover = hover;
+    const p = pinTex.userData.canvas.getContext('2d');
+    p.clearRect(0, 0, 256, 96);
+    p.beginPath(); p.roundRect(4, 4, 248, 88, 30);
+    p.fillStyle = hover ? '#74c0fc' : anchored ? '#ffa94d' : '#e6ebf3'; p.fill();
+    p.fillStyle = '#16213a'; p.textAlign = 'center'; p.textBaseline = 'middle'; p.font = 'bold 34px system-ui';
+    p.fillText(anchored ? 'SEGUIR VISTA' : 'FIJAR AQUÍ', 128, 50);
+    pinTex.needsUpdate = true;
+  }
+  function setAnchored(on) {
+    if (anchored === on) return;
+    anchored = on; pinHover = null; drawPin(false);
+    emit('panel', { anchored });
+  }
+  drawPin(false);
   const fmt = (v) => (v == null ? '  —  ' : (v >= 0 ? ' ' : '') + v.toFixed(2));
   function round(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
   function bar(x, y, w, v, color) {
@@ -510,19 +573,22 @@ const panel = (() => {
         ctx.fillText(`${h.speed.toFixed(1)}`, 860, y);
       }
     });
-    // números clasificados
-    ctx.font = 'bold 22px system-ui'; ctx.fillStyle = '#8391a7'; ctx.fillText(`CLASIFICADOS: ${labelTotal}`, 48, 520);
-    ctx.font = '28px ui-monospace,Consolas,monospace'; ctx.fillStyle = '#16213a';
-    ctx.fillText([...'0123456789'].map((k) => `${k}:${labelCounts[k]}`).join('  '), 48, 560);
+    // números y operaciones clasificados
+    ctx.font = 'bold 22px system-ui'; ctx.fillStyle = '#8391a7'; ctx.fillText(`CLASIFICADOS: ${labelTotal}`, 48, 505);
+    ctx.font = '27px ui-monospace,Consolas,monospace'; ctx.fillStyle = '#16213a';
+    ctx.fillText([...'0123456789'].map((k) => `${k}:${labelCounts[k]}`).join('  '), 48, 543);
+    ctx.fillText(OPERATORS.map((k) => `${glyph(k)}:${labelCounts[k]}`).join('   '), 48, 578);
     ctx.font = '23px system-ui'; ctx.fillStyle = '#6a7890';
-    ctx.fillText('Gatillo: dibujar · apunta a la botonera + gatillo: clasificar · Grip: mover cosas', 48, 615);
-    ctx.fillText('A / X: borrar   ·   B / Y: ocultar panel', 48, 648);
+    ctx.fillText('Gatillo: dibujar · apunta a la botonera + gatillo: clasificar · Grip: mover cosas', 48, 622);
+    ctx.fillText('A / X: borrar  ·  B / Y: ocultar panel  ·  Grip en el panel: dejarlo fijo', 48, 655);
     ctx.font = '17px system-ui'; ctx.fillStyle = '#b3bccb'; ctx.textAlign = 'right';
-    ctx.fillText('no pulses el joystick', 990, 675);
+    ctx.fillText('no pulses el joystick', 990, 682);
     tex.needsUpdate = true;
   }
-  return { mesh, draw };
+  return { group, mesh, handle, pin, draw, drawPin, setAnchored, get anchored() { return anchored; } };
 })();
+trigTargets.push(panel.pin);
+gripTargets.push(panel.mesh, panel.handle);
 
 // ───────────────────────────── Bucle principal ─────────────────────────────
 const head = { pos: new THREE.Vector3(0, 1.55, 0.9), quat: new THREE.Quaternion() };
@@ -589,15 +655,17 @@ function deskUpdate(now) {
 }
 
 function placePanel(dt, inXR) {
-  if (!inXR) { panel.mesh.position.set(-0.62, 1.12, -0.55); panel.mesh.lookAt(camera.position); return; }
+  if (panel.anchored) return; // fijado: se queda donde lo dejaste (o lo mueve el grip)
+  const p = panel.group;
+  if (!inXR) { p.position.set(-0.62, 1.12, -0.55); p.lookAt(camera.position); return; }
   _fwd.set(0, 0, -1).applyQuaternion(head.quat); _fwd.y = 0;
   if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, -1);
   _fwd.normalize();
   const target = _e.copy(head.pos).addScaledVector(_fwd, 0.95);
   target.x += _fwd.z * 0.32; target.z -= _fwd.x * 0.32; // un poco a la izquierda
   target.y = head.pos.y - 0.38;
-  panel.mesh.position.lerp(target, 1 - Math.exp(-dt * 2.5));
-  panel.mesh.lookAt(head.pos);
+  p.position.lerp(target, 1 - Math.exp(-dt * 2.5));
+  p.lookAt(head.pos);
 }
 
 function updateRadio(dt) {
@@ -612,6 +680,7 @@ function updateRadio(dt) {
     _q.setFromEuler(new THREE.Euler(0, Math.atan2(_e.x, _e.z), 0));
     r.quaternion.slerp(_q, Math.min(1, dt * 10));
   }
+  if (!held && keepAboveFloor(r)) radioPhys.vy = 0; // inclinada, una esquina no debe atravesar el suelo
   audio.setRadioPos(r.position);
 }
 
@@ -640,6 +709,7 @@ renderer.setAnimationLoop((time, frame) => {
   const hovered = new Set(Object.values(hands).map((h) => h.active && h.hover && h.hover.mesh.userData.button).filter(Boolean));
   if (!inXR && desk.hoverBtn) hovered.add(desk.hoverBtn);
   for (const b of keypad.buttons) keypad.setHover(b, hovered.has(b));
+  panel.drawPin(Object.values(hands).some((h) => h.active && h.hover && h.hover.mesh === panel.pin) || (!inXR && !!desk.hoverPin));
   keypad.update(now);
   updateRadio(dt);
   audio.setListener(head.pos, head.quat);
@@ -648,7 +718,7 @@ renderer.setAnimationLoop((time, frame) => {
   scare.update(now);
 
   frames++; if (now - fpsT >= 1) { fps = frames; frames = 0; fpsT = now; }
-  if (now - lastPanel > 0.12 && panel.mesh.visible) { lastPanel = now; panel.draw(head.pos); }
+  if (now - lastPanel > 0.12 && panel.group.visible) { lastPanel = now; panel.draw(head.pos); }
 
   const drawing = hands.left.inking || hands.right.inking;
   const interval = drawing ? SEND_DRAW_MS : SEND_IDLE_MS;
@@ -691,10 +761,11 @@ function pointer(e) {
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   deskRay.setFromCamera(ndc, camera);
   desk.ray.copy(deskRay.ray);
-  const hit = deskRay.intersectObjects(trigTargets, false)[0];
+  const hit = deskRay.intersectObjects(trigTargets, false).find((x) => isShown(x.object));
   desk.hoverBtn = hit && hit.object.userData.button;
   desk.hoverRadio = hit && ownerOf(hit.object) === radio.group;
-  canvas.style.cursor = desk.hoverBtn || desk.hoverRadio ? 'pointer' : 'crosshair';
+  desk.hoverPin = hit && hit.object === panel.pin;
+  canvas.style.cursor = desk.hoverBtn || desk.hoverRadio || desk.hoverPin ? 'pointer' : 'crosshair';
   if (deskRay.ray.intersectPlane(drawPlane, desk.tip)) { desk.active = true; desk.lastMove = performance.now() / 1000; }
 }
 canvas.addEventListener('pointermove', pointer);
@@ -708,7 +779,10 @@ canvas.addEventListener('pointerleave', () => { desk.down = false; desk.hoverBtn
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.target.tagName === 'INPUT') return;
   if (e.key === 'c' || e.key === 'C') { clearAll('keyboard', 'right'); }
-  if (e.key >= '0' && e.key <= '9') { const b = keypad.buttons.find((x) => x.key === e.key); audio.init(); pressKey(b, 'right'); }
+  // 0-9 y + - * / (también x para multiplicar) clasifican como la botonera
+  const key = e.key === 'x' || e.key === 'X' ? '*' : e.key;
+  const b = LABEL_KEYS.includes(key) && keypad.buttons.find((x) => x.key === key);
+  if (b) { e.preventDefault(); audio.init(); pressKey(b, 'right'); }
   if (e.key === 'r' || e.key === 'R') radioClick('right');
   if (e.key === 'j' || e.key === 'J') scare.trigger(performance.now() / 1000);
 });
@@ -752,4 +826,4 @@ setInterval(() => {
 }, 250);
 checkXR();
 window.__xrReady = true;
-window.xrLab = { hands, net, desk, head, evq, keypad, audio }; // para curiosear desde la consola del navegador
+window.xrLab = { hands, net, desk, head, evq, keypad, audio, radio, panel, labelCounts }; // para curiosear desde la consola del navegador

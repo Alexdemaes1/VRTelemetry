@@ -193,7 +193,7 @@ function showDrawing() {
     const { duration } = drawingTimes(drawing);
     const hands = new Set(drawing.strokes.map((stroke) => stroke.hand));
     const side = hands.size > 1 ? 'ambas manos' : hands.has('right') ? 'mano derecha' : 'mano izquierda';
-    $('drawing-meta').textContent = `Número ${drawing.label} · ${drawing.device_id} · ${plural(drawing.strokes.length, 'trazo', 'trazos')} · ${side}`;
+    $('drawing-meta').textContent = `Etiqueta ${drawing.label} · ${drawing.device_id} · ${plural(drawing.strokes.length, 'trazo', 'trazos')} · ${side}`;
     $('label-history').textContent = `Etiquetas en orden: ${drawing.labels.join(' → ')}. Se exporta el ${drawing.label}.`;
     $('cursor').max = duration;
     $('play').disabled = duration <= 0;

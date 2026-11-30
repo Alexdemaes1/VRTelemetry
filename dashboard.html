@@ -79,7 +79,7 @@
   button.primary{background:linear-gradient(135deg,#3d9bff,#7b6dff);border-color:transparent}
   #offline{display:none;margin:8px 22px 0;padding:10px 14px;border-radius:12px;background:#5c1620;border:1px solid #a3263a;color:#fff;font-weight:800;letter-spacing:.03em}
   body.nolink #offline{display:block}
-  .labels{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:10px}
+  .labels{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px}
   .labels span{background:var(--card2);border:1px solid #1d2a3f;border-radius:8px;padding:4px 0;text-align:center;font-variant-numeric:tabular-nums;font-size:.85rem}
   .labels b{display:block;font-size:.7rem;color:var(--muted)}
   .feed{list-style:none;margin:8px 0 0;padding:0;font-size:.82rem;max-height:9.5em;overflow:hidden}
@@ -127,7 +127,7 @@
 // No llega vídeo: la escena se RECONSTRUYE en el PC a partir de la telemetría
 // (posición + orientación de visor y mandos, ~20 paquetes/s por gafa).
 import * as THREE from 'three';
-import { buildRoom, makeBoard, makeKeypad, makeRadio, DEFAULT_POSES } from '/static/room.js';
+import { buildRoom, makeBoard, makeKeypad, makeRadio, DEFAULT_POSES, LABEL_KEYS, glyph } from '/static/room.js';
 
 const TRAIL_LIFE = 1.4, TRAIL_MAX = 220, INK_MAX = 12000;
 const MAX_ROWS = 400000;         // tope de seguridad de filas sin guardar por gafa
@@ -306,7 +306,7 @@ function makeCard(id) {
   const d = {
     id, el, view, canvas, ctx: canvas.getContext('2d'), group, cam, mode: globalMode,
     state: null, lastArrival: 0, rows: [], clears: { left: null, right: null },
-    objs, labelsShown: -1, radioShown: '', events: [], labels: Object.fromEntries([...'0123456789'].map((k) => [k, 0])),
+    objs, labelsShown: -1, radioShown: '', events: [], labels: Object.fromEntries(LABEL_KEYS.map((k) => [k, 0])),
     lastSeq: null, lost: 0, parts: 0, savedRows: 0, scareT: -1e9,
     head: { has: false, fresh: true, tp: new THREE.Vector3(0, 1.6, 0), tq: new THREE.Quaternion(), p: new THREE.Vector3(0, 1.6, 0), q: new THREE.Quaternion() },
     avatar: makeHeadset(group),
@@ -358,7 +358,8 @@ CSV_HEAD.push('events');
 const EV_TXT = {
   stroke_start: (e) => `✏️ empieza trazo (${e.hand === 'left' ? 'izq.' : 'der.'})`,
   stroke_end: (e) => `✋ termina trazo (${e.hand === 'left' ? 'izq.' : 'der.'})`,
-  label: (e) => `🏷️ etiqueta <b>${esc(e.label)}</b>`,
+  label: (e) => `🏷️ etiqueta <b>${esc(glyph(e.label))}</b>`,
+  panel: (e) => `📌 panel ${e.anchored ? 'fijado' : 'sigue la vista'}`,
   clear: (e) => `🧽 borrar (${esc(e.reason || '')})`,
   grab: (e) => `🤏 coge ${esc(e.obj || '')}`,
   release: (e) => `👐 suelta ${esc(e.obj || '')}`,
@@ -367,7 +368,7 @@ const EV_TXT = {
 };
 
 function renderLabels(d) {
-  d.el.querySelector('.labels').innerHTML = [...'0123456789'].map((k) => `<span><b>${k}</b>${d.labels[k]}</span>`).join('');
+  d.el.querySelector('.labels').innerHTML = LABEL_KEYS.map((k) => `<span><b>${glyph(k)}</b>${d.labels[k]}</span>`).join('');
 }
 function onEvents(d, events, legacyCounts) {
   for (const e of events) {

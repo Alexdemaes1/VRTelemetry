@@ -19,41 +19,77 @@
     <div class="intro gallery-intro">
       <div class="intro-copy">
         <h1>Galería <span>shitpost</span></h1>
-        <p>Elige qué póster se verá en la sala del taller.</p>
+        <p>Personaliza la sala del taller: el cartel, el jumpscare y la música de la radio.
+          Solo se usa lo que subas aquí; las gafas lo recogen en unos segundos.</p>
       </div>
-      <div class="gallery-tools">
-        <button type="button" id="gallery-upload" class="gallery-upload" aria-describedby="gallery-upload-help">Subir imagen</button>
-        <input type="file" id="gallery-file" accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif" hidden>
-        <p id="gallery-upload-help" class="gallery-upload-help">PNG, JPEG, WebP o GIF · Hasta 10 MB</p>
-        <div class="gallery-feedback">
-          <p id="gallery-status" role="status">Cargando pósteres…</p>
-          <button type="button" id="gallery-retry" class="text-button" hidden>Reintentar</button>
+      <div class="gallery-feedback">
+        <p id="gallery-status" role="status">Cargando galería…</p>
+        <button type="button" id="gallery-retry" class="text-button" hidden>Reintentar</button>
+      </div>
+    </div>
+
+    <section class="panel gallery-section" data-kind="poster" aria-labelledby="poster-title">
+      <div class="section-head">
+        <div>
+          <h2 id="poster-title">Póster del taller</h2>
+          <p>Se cuelga en la pared de la sala, a la derecha.</p>
         </div>
-        <progress id="gallery-progress" class="gallery-progress" aria-label="Subida de la imagen" hidden></progress>
+        <div class="gallery-tools">
+          <button type="button" class="gallery-upload">Subir imagen</button>
+          <p class="gallery-upload-help">PNG, JPEG, WebP o GIF · Hasta 10 MB</p>
+          <progress class="gallery-progress" aria-label="Subida en curso" hidden></progress>
+        </div>
       </div>
-    </div>
+      <ul class="gallery-cards"></ul>
+    </section>
 
-    <div class="gallery-workspace">
-      <section aria-label="Pósteres disponibles">
-        <ul id="gallery-cards" class="gallery-cards"></ul>
-        <p id="gallery-empty" class="panel empty-message" hidden>No hay pósteres disponibles.</p>
-      </section>
+    <section class="panel gallery-section" data-kind="scare_image" aria-labelledby="scare-image-title">
+      <div class="section-head">
+        <div>
+          <h2 id="scare-image-title">Jumpscare · imagen</h2>
+          <p>La cara que salta delante del visor al pulsar el joystick.</p>
+        </div>
+        <div class="gallery-tools">
+          <button type="button" class="gallery-upload">Subir imagen</button>
+          <p class="gallery-upload-help">PNG, JPEG, WebP o GIF · Hasta 10 MB</p>
+          <progress class="gallery-progress" aria-label="Subida en curso" hidden></progress>
+        </div>
+      </div>
+      <ul class="gallery-cards"></ul>
+    </section>
 
-      <aside class="panel gallery-preview" aria-labelledby="gallery-preview-title">
-        <h2 id="gallery-preview-title">Póster del taller</h2>
-        <figure class="poster-preview">
-          <div class="poster-stage">
-            <div id="original-poster" class="original-poster" role="img" aria-label="XR Data Lab, Grado en Ciencia de Datos, 3.º curso">
-              <strong aria-hidden="true">XR DATA<br>LAB</strong>
-              <span aria-hidden="true">Grado en Ciencia de Datos<br>3.º curso</span>
-            </div>
-            <img id="selected-poster" class="selected-poster" alt="" hidden>
-          </div>
-          <figcaption id="poster-caption">Póster original</figcaption>
-        </figure>
-        <button type="button" id="restore-poster" class="restore-poster" disabled>Restaurar original</button>
-      </aside>
-    </div>
+    <section class="panel gallery-section" data-kind="scare_sound" aria-labelledby="scare-sound-title">
+      <div class="section-head">
+        <div>
+          <h2 id="scare-sound-title">Jumpscare · sonido</h2>
+          <p>Lo que suena con el susto. Mejor algo corto (1-3 s).</p>
+        </div>
+        <div class="gallery-tools">
+          <button type="button" class="gallery-upload">Subir audio</button>
+          <p class="gallery-upload-help">MP3, OGG, WAV, M4A, WebM o FLAC · Hasta 8 MB</p>
+          <progress class="gallery-progress" aria-label="Subida en curso" hidden></progress>
+        </div>
+      </div>
+      <ul class="track-list"></ul>
+    </section>
+
+    <section class="panel gallery-section" data-kind="music" aria-labelledby="music-title">
+      <div class="section-head">
+        <div>
+          <h2 id="music-title">Música de la radio</h2>
+          <p>Cada canción subida es una emisora más (después de las lo-fi generadas).
+            Con el gatillo sobre la radio se va cambiando de emisora.</p>
+        </div>
+        <div class="gallery-tools">
+          <button type="button" class="gallery-upload">Subir canciones</button>
+          <p class="gallery-upload-help">MP3, OGG, WAV, M4A, WebM o FLAC · Hasta 30 MB cada una</p>
+          <progress class="gallery-progress" aria-label="Subida en curso" hidden></progress>
+        </div>
+      </div>
+      <ul class="track-list"></ul>
+      <p class="section-note">No se pueden poner listas de YouTube o Spotify: no dejan sacar el audio para
+        reproducirlo dentro de la sala. Descarga canciones libres de derechos y súbelas aquí.</p>
+    </section>
   </main>
 </body>
 </html>

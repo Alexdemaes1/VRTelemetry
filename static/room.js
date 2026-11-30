@@ -1,5 +1,5 @@
 // XR DATA LAB v5 — piezas de la sala compartidas por la gafa (xr.js) y el dashboard.
-// Sala cálida con paredes bajas, plantas, carteles, pizarra de referencia, botonera 0-9 y radio.
+// Sala cálida con paredes bajas, plantas, carteles, pizarra de referencia, botonera 0-9 / + − × ÷ y radio.
 import * as THREE from 'three';
 
 export const BG = 0xf4f1ec;
@@ -264,22 +264,27 @@ export function makeBoard() {
   return g;
 }
 
-// ───────────────────────────── botonera 0-9 ─────────────────────────────
-// Diseño 3×4: 1 2 3 / 4 5 6 / 7 8 9 / [ 0 0 ] [BORRAR]
+// ───────────────────────────── botonera 0-9 + operaciones ─────────────────────────────
+// Diseño 4×4: 1 2 3 + / 4 5 6 − / 7 8 9 × / [ 0 0 ] [BORRAR] ÷
+// La etiqueta que viaja en los datos es ASCII (+ - * /); en la botonera se ve + − × ÷.
+export const OPERATORS = ['+', '-', '*', '/'];
+export const LABEL_KEYS = [...'0123456789', ...OPERATORS];
+export const KEY_GLYPHS = { '+': '+', '-': '−', '*': '×', '/': '÷' };
+export const glyph = (key) => KEY_GLYPHS[key] ?? key;
 const KEYS = [
-  ['1', 0, 0, 1], ['2', 1, 0, 1], ['3', 2, 0, 1],
-  ['4', 0, 1, 1], ['5', 1, 1, 1], ['6', 2, 1, 1],
-  ['7', 0, 2, 1], ['8', 1, 2, 1], ['9', 2, 2, 1],
-  ['0', 0, 3, 2], ['BORRAR', 2, 3, 1],
+  ['1', 0, 0, 1], ['2', 1, 0, 1], ['3', 2, 0, 1], ['+', 3, 0, 1],
+  ['4', 0, 1, 1], ['5', 1, 1, 1], ['6', 2, 1, 1], ['-', 3, 1, 1],
+  ['7', 0, 2, 1], ['8', 1, 2, 1], ['9', 2, 2, 1], ['*', 3, 2, 1],
+  ['0', 0, 3, 2], ['BORRAR', 2, 3, 1], ['/', 3, 3, 1],
 ];
 const KB = 0.085, KG = 0.012; // tamaño de botón y hueco (m)
 export function makeKeypad() {
   const g = new THREE.Group();
-  const W = 3 * KB + 4 * KG, H = 4 * KB + 5 * KG + 0.07;
+  const W = 4 * KB + 5 * KG, H = 4 * KB + 5 * KG + 0.07;
   const plate = new THREE.Mesh(new THREE.BoxGeometry(W, H, 0.02), new THREE.MeshLambertMaterial({ color: 0x2a2238 }));
   plate.position.set(0, -0.035, -0.012); g.add(plate);
-  const header = canvasTexture(512, 112, () => {});
-  const headerMesh = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.02, (W - 0.02) * 112 / 512), new THREE.MeshBasicMaterial({ map: header, transparent: true }));
+  const header = canvasTexture(640, 112, () => {});
+  const headerMesh = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.02, (W - 0.02) * 112 / 640), new THREE.MeshBasicMaterial({ map: header, transparent: true }));
   headerMesh.position.set(0, H / 2 - 0.035 - 0.032, 0.001); g.add(headerMesh);
   const buttons = [];
   const top = H / 2 - 0.035 - 0.07 - KG - KB / 2;
@@ -306,8 +311,8 @@ export function makeKeypad() {
     const c = header.userData.canvas, ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = 'bold 40px system-ui';
-    ctx.fillText('¿QUÉ NÚMERO HAS ESCRITO?', 256, 48);
-    ctx.font = '30px system-ui'; ctx.fillStyle = '#c5b8ff'; ctx.fillText(`clasificados: ${n}`, 256, 94);
+    ctx.fillText('¿QUÉ HAS ESCRITO?', 320, 48);
+    ctx.font = '28px system-ui'; ctx.fillStyle = '#c5b8ff'; ctx.fillText(`número u operación · clasificados: ${n}`, 320, 94);
     header.needsUpdate = true;
   }
   setHeader(0);
@@ -320,7 +325,7 @@ export function makeKeypad() {
     if (b.key !== 'BORRAR') {
       const c = flashTex.userData.canvas, ctx = c.getContext('2d');
       ctx.clearRect(0, 0, 512, 256); ctx.textAlign = 'center';
-      ctx.fillStyle = '#12b886'; ctx.font = 'bold 200px system-ui'; ctx.fillText(`${b.key} ✓`, 256, 200);
+      ctx.fillStyle = '#12b886'; ctx.font = 'bold 200px system-ui'; ctx.fillText(`${glyph(b.key)} ✓`, 256, 200);
       flashTex.needsUpdate = true; flashT = now;
     }
   }
@@ -341,12 +346,14 @@ function drawKey(ctx, w, h, key, hover) {
   rr(ctx, 6, 6, w - 12, h - 12, 40);
   const g = ctx.createLinearGradient(0, 0, 0, h);
   if (key === 'BORRAR') { g.addColorStop(0, hover ? '#ff8787' : '#fa5252'); g.addColorStop(1, hover ? '#fa5252' : '#c92a2a'); }
+  else if (OPERATORS.includes(key)) { g.addColorStop(0, hover ? '#a5d8ff' : '#fff4e6'); g.addColorStop(1, hover ? '#74c0fc' : '#ffd8a8'); }
   else { g.addColorStop(0, hover ? '#a5d8ff' : '#f8f9fa'); g.addColorStop(1, hover ? '#74c0fc' : '#dee2e6'); }
   ctx.fillStyle = g; ctx.fill();
   if (hover) { ctx.lineWidth = 12; ctx.strokeStyle = '#1971c2'; ctx.stroke(); }
-  ctx.fillStyle = key === 'BORRAR' ? '#fff' : '#2a2238'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = key === 'BORRAR' ? '#fff' : OPERATORS.includes(key) ? '#d9480f' : '#2a2238';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.font = key === 'BORRAR' ? 'bold 52px system-ui' : 'bold 170px system-ui';
-  ctx.fillText(key, w / 2, h / 2 + 8);
+  ctx.fillText(glyph(key), w / 2, h / 2 + 8);
 }
 
 // ───────────────────────────── radio retro ─────────────────────────────
@@ -384,6 +391,6 @@ export function makeRadio() {
 // Posiciones iniciales (el usuario empieza en el origen mirando hacia -Z)
 export const DEFAULT_POSES = {
   board: { p: [0, 1.32, -0.8], yaw: 0 },
-  keypad: { p: [0.62, 1.12, -0.5], yaw: -0.75 },
+  keypad: { p: [0.66, 1.12, -0.5], yaw: -0.75 },
   radio: { p: [-0.75, RADIO_HALF_H, -0.55], yaw: 0.6 },
 };
