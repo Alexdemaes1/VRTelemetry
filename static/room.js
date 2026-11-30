@@ -72,11 +72,14 @@ export function buildRoom(scene) {
     wallAt.push({ a, x, z });
   }
   // Carteles colgados en algunas paredes
-  const posters = [posterDigits(), posterLab(), posterLofi(), posterData(), posterKeep()];
+  const labPoster = canvasTexture(PW, PH, drawPosterLab);
+  const refreshLabPoster = makeLabPosterRefresh(labPoster);
+  const posters = [posterDigits(), labPoster, posterLofi(), posterData(), posterKeep()];
   const slots = [-3, 3, -6, 6, 1];
   posters.forEach((tex, i) => {
     const a = (slots[i] / N) * Math.PI * 2;
     const p = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.1), new THREE.MeshBasicMaterial({ map: tex }));
+    if (slots[i] === 3) p.name = 'workshopPoster';
     p.position.set(Math.sin(a) * (R - 0.11), 1.35, -Math.cos(a) * (R - 0.11)); p.lookAt(0, 1.35, 0); scene.add(p);
   });
 
@@ -113,7 +116,11 @@ export function buildRoom(scene) {
   scene.add(motes);
 
   return {
-    update(now, eye) { motes.rotation.y = now * 0.012; axisLabels.forEach((l) => l.lookAt(eye)); },
+    update(now, eye) {
+      motes.rotation.y = now * 0.012;
+      axisLabels.forEach((l) => l.lookAt(eye));
+      refreshLabPoster(now);
+    },
   };
 }
 
@@ -129,15 +136,62 @@ function posterDigits() {
     ctx.font = '28px system-ui'; ctx.fillStyle = '#7a6f8a'; ctx.fillText('y vuelta a empezar', PW / 2, 695);
   });
 }
-function posterLab() {
-  return canvasTexture(PW, PH, (ctx) => {
-    const g = ctx.createLinearGradient(0, 0, 0, PH); g.addColorStop(0, '#1e1b4b'); g.addColorStop(1, '#7c3aed');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, PW, PH);
-    ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 2;
-    for (let i = 0; i < 14; i++) { ctx.beginPath(); ctx.moveTo(0, 260 + i * 34); ctx.bezierCurveTo(170, 200 + i * 40, 340, 330 + i * 30, PW, 250 + i * 36); ctx.stroke(); }
-    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = 'bold 84px system-ui'; ctx.fillText('XR DATA', PW / 2, 140); ctx.fillText('LAB', PW / 2, 228);
-    ctx.font = '30px system-ui'; ctx.fillStyle = '#ddd6fe'; ctx.fillText('Grado en Ciencia de Datos', PW / 2, 640); ctx.fillText('3.º curso', PW / 2, 680);
-  });
+function drawPosterLab(ctx) {
+  const g = ctx.createLinearGradient(0, 0, 0, PH); g.addColorStop(0, '#1e1b4b'); g.addColorStop(1, '#7c3aed');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, PW, PH);
+  ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 2;
+  for (let i = 0; i < 14; i++) { ctx.beginPath(); ctx.moveTo(0, 260 + i * 34); ctx.bezierCurveTo(170, 200 + i * 40, 340, 330 + i * 30, PW, 250 + i * 36); ctx.stroke(); }
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = 'bold 84px system-ui'; ctx.fillText('XR DATA', PW / 2, 140); ctx.fillText('LAB', PW / 2, 228);
+  ctx.font = '30px system-ui'; ctx.fillStyle = '#ddd6fe'; ctx.fillText('Grado en Ciencia de Datos', PW / 2, 640); ctx.fillText('3.º curso', PW / 2, 680);
+}
+
+function makeLabPosterRefresh(texture) {
+  const ctx = texture.userData.canvas.getContext('2d');
+  let shownUrl = null;
+  let refreshing = false;
+  let nextRefresh = 0;
+
+  async function refresh() {
+    refreshing = true;
+    try {
+      const response = await fetch('/api/galeria', { cache: 'no-store' });
+      if (!response.ok) return;
+      const { posters, selected_id: selectedId } = await response.json();
+      if (selectedId === null) {
+        if (shownUrl !== null) {
+          drawPosterLab(ctx);
+          texture.needsUpdate = true;
+          shownUrl = null;
+        }
+        return;
+      }
+
+      const poster = Array.isArray(posters) && posters.find((item) => item.id === selectedId);
+      if (!poster?.url || poster.url === shownUrl) return;
+      const image = new Image();
+      image.src = poster.url;
+      await image.decode();
+      if (!image.naturalWidth || !image.naturalHeight) return;
+
+      const scale = Math.min(PW / image.naturalWidth, PH / image.naturalHeight);
+      const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+      ctx.fillStyle = '#1e1b4b'; ctx.fillRect(0, 0, PW, PH);
+      ctx.drawImage(image, (PW - width) / 2, (PH - height) / 2, width, height);
+      texture.needsUpdate = true;
+      shownUrl = poster.url;
+    } catch (_) {
+      // La textura actual sigue visible hasta que la galería vuelva a responder.
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  // Sigue el renderizado de la escena también durante una sesión WebXR.
+  return (now) => {
+    if (refreshing || now < nextRefresh) return;
+    nextRefresh = now + 3;
+    void refresh();
+  };
 }
 function posterLofi() {
   return canvasTexture(PW, PH, (ctx) => {

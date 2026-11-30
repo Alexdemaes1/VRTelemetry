@@ -5,3 +5,5 @@ venv/
 .env
 .claude/
 .recordings/
+/.poster-selection.json
+/.poster-selection.json.*.tmp

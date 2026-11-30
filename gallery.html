@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Galería shitpost · XR Data Lab</title>
+  <link rel="stylesheet" href="/static/demo.css">
+  <link rel="stylesheet" href="/static/gallery.css">
+  <script type="module" src="/static/gallery.js"></script>
+</head>
+<body class="gallery-page">
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">XR</span> Data Lab</a>
+    </div>
+  </header>
+
+  <main class="shell gallery-shell">
+    <div class="intro gallery-intro">
+      <div class="intro-copy">
+        <h1>Galería <span>shitpost</span></h1>
+        <p>Elige qué póster se verá en la sala del taller.</p>
+      </div>
+      <div class="gallery-feedback">
+        <p id="gallery-status" role="status">Cargando pósteres…</p>
+        <button type="button" id="gallery-retry" class="text-button" hidden>Reintentar</button>
+      </div>
+    </div>
+
+    <div class="gallery-workspace">
+      <section aria-label="Pósteres disponibles">
+        <ul id="gallery-cards" class="gallery-cards"></ul>
+        <p id="gallery-empty" class="panel empty-message" hidden>No hay pósteres disponibles.</p>
+      </section>
+
+      <aside class="panel gallery-preview" aria-labelledby="gallery-preview-title">
+        <h2 id="gallery-preview-title">Póster del taller</h2>
+        <figure class="poster-preview">
+          <div class="poster-stage">
+            <div id="original-poster" class="original-poster" role="img" aria-label="XR Data Lab, Grado en Ciencia de Datos, 3.º curso">
+              <strong aria-hidden="true">XR DATA<br>LAB</strong>
+              <span aria-hidden="true">Grado en Ciencia de Datos<br>3.º curso</span>
+            </div>
+            <img id="selected-poster" class="selected-poster" alt="" hidden>
+          </div>
+          <figcaption id="poster-caption">Póster original</figcaption>
+        </figure>
+        <button type="button" id="restore-poster" class="restore-poster" disabled>Restaurar original</button>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
