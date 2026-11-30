@@ -284,7 +284,8 @@ function radioClick(hand) {
 
 // Objetivos del rayo: para el gatillo (botones, radio, chincheta del panel) y para el grip
 // (pizarra, botonera, radio y panel). Se rellenan cuando existe el panel (más abajo).
-const trigTargets = [...keypad.buttons.map((b) => b.mesh), ...radio.group.userData.hit];
+const trigTargets = [...keypad.buttons.flatMap((b) => [b.mesh, b.pad]), ...radio.group.userData.hit];
+const KEY_GRACE_MS = 250; // al apretar, el mando da un tirón: vale la tecla apuntada justo antes
 const gripTargets = [...board.userData.hit, ...keypad.group.userData.hit, ...radio.group.userData.hit];
 const raycaster = new THREE.Raycaster(); raycaster.far = RAY_MAX;
 function ownerOf(mesh) {
@@ -417,11 +418,16 @@ function updateHandInput(h, trigger, squeeze, b3, b4, b5) {
   // Qué hay delante del rayo (para resaltar botones y saber qué hará el gatillo)
   h.hover = h.rayOk && !h.grab ? castRay(h, trigTargets) : null;
   const gripHover = h.rayOk && !h.hover && !h.grab ? castRay(h, gripTargets) : null;
+  const nowMs = performance.now();
+  const hoverKey = h.hover && h.hover.mesh.userData.button;
+  if (hoverKey) { h.lastKey = hoverKey; h.lastKeyT = nowMs; }
 
   // Gatillo con histéresis: pulsar botón / radio, o empezar/terminar un trazo de tinta
   if (!h.trigDown && trigger > 0.55) {
     h.trigDown = true;
-    if (h.hover && h.hover.mesh.userData.button) { pressKey(h.hover.mesh.userData.button, h.name); h.busy = true; pulse(h, 0.5, 40); }
+    const key = hoverKey || (!h.hover && !h.grab && h.lastKey && nowMs - h.lastKeyT < KEY_GRACE_MS ? h.lastKey : null);
+    if (key) { pressKey(key, h.name); h.busy = true; pulse(h, 0.5, 40); }
+    else if (gripHover && gripHover.obj === keypad.group) { h.busy = true; pulse(h, 0.15, 20); } // marco de la botonera: no dibuja
     else if (h.hover && h.hover.obj === radio.group) { radioClick(h.name); h.busy = true; pulse(h, 0.3, 30); }
     else if (h.hover && h.hover.mesh === panel.pin) { panel.setAnchored(!panel.anchored); h.busy = true; pulse(h, 0.3, 30); }
     else {
@@ -592,7 +598,8 @@ gripTargets.push(panel.mesh, panel.handle);
 
 // ───────────────────────────── Bucle principal ─────────────────────────────
 const head = { pos: new THREE.Vector3(0, 1.55, 0.9), quat: new THREE.Quaternion() };
-const desk = { tip: new THREE.Vector3(), active: false, down: false, lastMove: -1e9, ray: new THREE.Ray() };
+// tapped: la pulsación se guarda hasta el siguiente fotograma (un clic muy rápido no se pierde)
+const desk = { tip: new THREE.Vector3(), active: false, down: false, tapped: false, lastMove: -1e9, ray: new THREE.Ray() };
 const _fwd = new THREE.Vector3(), _q = new THREE.Quaternion();
 let lastTime = 0, lastSend = 0, lastPanel = 0, frames = 0, fps = 0, fpsT = 0, lastEye = new THREE.Vector3(1e9, 0, 0);
 
@@ -647,9 +654,10 @@ function deskUpdate(now) {
     h.tipPos.copy(desk.tip);
     h.rayO.copy(desk.ray.origin); h.rayD.copy(desk.ray.direction); h.rayOk = true;
     h.data = { x: desk.tip.x, y: desk.tip.y - 0.04, z: desk.tip.z + 0.06, qx: 0, qy: 0, qz: 0, qw: 1 };
-    updateHandInput(h, desk.down ? 1 : 0, 0, false, false, false);
+    updateHandInput(h, desk.down || desk.tapped ? 1 : 0, 0, false, false, false);
     h.laser.visible = false; // en el escritorio el "rayo" es el propio ratón
   } else h.data = null;
+  desk.tapped = false;
   hands.left.active = false; hands.left.data = null;
   for (const hh of Object.values(hands)) hh.body.visible = false;
 }
@@ -772,7 +780,7 @@ canvas.addEventListener('pointermove', pointer);
 canvas.addEventListener('pointerdown', (e) => {
   audio.init();
   try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
-  pointer(e); desk.down = true;
+  pointer(e); desk.down = desk.tapped = true;
 });
 canvas.addEventListener('pointerup', () => { desk.down = false; });
 canvas.addEventListener('pointerleave', () => { desk.down = false; desk.hoverBtn = null; });

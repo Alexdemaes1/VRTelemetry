@@ -295,8 +295,13 @@ export function makeKeypad() {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, KB, 0.018), [null, null, null, null, mat, null].map((x) => x || new THREE.MeshLambertMaterial({ color: 0x3b3250 })));
     m.position.set(-W / 2 + KG + col * (KB + KG) + w / 2, top - row * (KB + KG), 0.009);
     g.add(m);
-    const b = { key, mesh: m, tex, hover: false, pressT: -1, baseZ: 0.009 };
-    m.userData.button = b;
+    // Zona de toque invisible que cubre la tecla y la mitad del hueco de alrededor:
+    // así un rayo que cae entre dos teclas pulsa la más cercana en vez de dibujar.
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(w + KG, KB + KG), new THREE.MeshBasicMaterial({ visible: false }));
+    pad.position.set(m.position.x, m.position.y, 0.02);
+    g.add(pad);
+    const b = { key, mesh: m, pad, tex, hover: false, pressT: -1, baseZ: 0.009 };
+    m.userData.button = pad.userData.button = b;
     buttons.push(b);
   }
   const handle = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.14, 4, 10), new THREE.MeshLambertMaterial({ color: 0xffa94d }));
@@ -338,7 +343,7 @@ export function makeKeypad() {
     flash.material.opacity = a < 0.9 ? 1 - Math.max(0, a - 0.4) / 0.5 : 0;
     flash.position.y = H / 2 + 0.12 + Math.min(a, 0.9) * 0.05;
   }
-  g.userData = { kind: 'keypad', hit: [plate, handle, ...buttons.map((b) => b.mesh)] };
+  g.userData = { kind: 'keypad', hit: [plate, handle, ...buttons.flatMap((b) => [b.mesh, b.pad])] };
   return { group: g, buttons, handle, plate, setHover, press, update, setHeader, get total() { return total; } };
 }
 function drawKey(ctx, w, h, key, hover) {
