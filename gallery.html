@@ -21,9 +21,15 @@
         <h1>Galería <span>shitpost</span></h1>
         <p>Elige qué póster se verá en la sala del taller.</p>
       </div>
-      <div class="gallery-feedback">
-        <p id="gallery-status" role="status">Cargando pósteres…</p>
-        <button type="button" id="gallery-retry" class="text-button" hidden>Reintentar</button>
+      <div class="gallery-tools">
+        <button type="button" id="gallery-upload" class="gallery-upload" aria-describedby="gallery-upload-help">Subir imagen</button>
+        <input type="file" id="gallery-file" accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif" hidden>
+        <p id="gallery-upload-help" class="gallery-upload-help">PNG, JPEG, WebP o GIF · Hasta 10 MB</p>
+        <div class="gallery-feedback">
+          <p id="gallery-status" role="status">Cargando pósteres…</p>
+          <button type="button" id="gallery-retry" class="text-button" hidden>Reintentar</button>
+        </div>
+        <progress id="gallery-progress" class="gallery-progress" aria-label="Subida de la imagen" hidden></progress>
       </div>
     </div>
 

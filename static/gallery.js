@@ -7,18 +7,28 @@ const caption = document.getElementById('poster-caption');
 const restore = document.getElementById('restore-poster');
 const status = document.getElementById('gallery-status');
 const retry = document.getElementById('gallery-retry');
+const upload = document.getElementById('gallery-upload');
+const fileInput = document.getElementById('gallery-file');
+const progress = document.getElementById('gallery-progress');
+const maxImageBytes = 10 * 1024 * 1024;
+const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 let current = null;
 let catalogSignature = '';
 let catalogButtons = [];
 let syncRequest = null;
-let saving = false;
+let mutation = null;
 
-async function requestGallery(options = {}, controller = new AbortController()) {
-  const timeout = setTimeout(() => controller.abort(), 8000);
+async function requestGallery({ url = endpoint, controller = new AbortController(), timeoutMs = 8000, ...options } = {}) {
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(endpoint, { cache: 'no-store', ...options, signal: controller.signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const response = await fetch(url, { cache: 'no-store', ...options, signal: controller.signal });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      const error = new Error(`HTTP ${response.status}`);
+      error.detail = typeof data?.detail === 'string' ? data.detail : '';
+      throw error;
+    }
     const state = await response.json();
     if (!Array.isArray(state?.posters)) throw new Error('Catálogo no válido');
     return state;
@@ -46,6 +56,7 @@ function makePosterCard(poster, index) {
   thumbnail.className = 'poster-thumb';
   const image = document.createElement('img');
   image.id = `poster-art-${index}`;
+  if (index >= 4) image.loading = 'lazy';
   image.src = poster.url;
   image.alt = poster.alt;
   thumbnail.append(image);
@@ -68,23 +79,29 @@ function makePosterCard(poster, index) {
 }
 
 function updateControls() {
+  const busy = Boolean(mutation);
   for (const { id, button, action } of catalogButtons) {
     const active = id === current.selected_id;
     button.setAttribute('aria-pressed', String(active));
-    button.setAttribute('aria-disabled', String(saving));
+    button.setAttribute('aria-disabled', String(busy));
     const text = active ? 'En uso' : 'Seleccionar';
     if (action.textContent !== text) action.textContent = text;
   }
-  restore.disabled = saving || !current || current.selected_id === null;
+  restore.disabled = !current || current.selected_id === null;
+  restore.setAttribute('aria-disabled', String(busy));
+  upload.setAttribute('aria-disabled', String(busy));
+  progress.hidden = mutation !== 'upload';
 }
 
 function renderGallery(state) {
   current = state;
   const signature = JSON.stringify(state.posters);
   if (signature !== catalogSignature) {
+    const focusedId = catalogButtons.find(({ button }) => button === document.activeElement)?.id;
     catalogButtons = state.posters.map(makePosterCard);
     cards.replaceChildren(...catalogButtons.map(({ item }) => item));
     catalogSignature = signature;
+    if (focusedId) catalogButtons.find(({ id }) => id === focusedId)?.button.focus({ preventScroll: true });
   }
   empty.hidden = state.posters.length !== 0;
 
@@ -103,11 +120,11 @@ function renderGallery(state) {
 }
 
 async function syncGallery() {
-  if (document.hidden || saving || syncRequest) return;
+  if (document.hidden || mutation || syncRequest) return;
   const request = new AbortController();
   syncRequest = request;
   try {
-    const state = await requestGallery({}, request);
+    const state = await requestGallery({ controller: request });
     if (syncRequest !== request) return;
     const previous = current;
     renderGallery(state);
@@ -125,12 +142,21 @@ async function syncGallery() {
   }
 }
 
-async function savePoster(posterId) {
-  if (saving || !current || current.selected_id === posterId) return;
-  saving = true;
+function beginMutation(kind) {
+  mutation = kind;
   syncRequest?.abort();
   syncRequest = null;
   updateControls();
+}
+
+function finishMutation() {
+  mutation = null;
+  updateControls();
+}
+
+async function savePoster(posterId) {
+  if (mutation || !current || current.selected_id === posterId) return;
+  beginMutation('selection');
   showStatus('Actualizando póster…');
   try {
     const state = await requestGallery({
@@ -143,11 +169,59 @@ async function savePoster(posterId) {
   } catch {
     showStatus('No se pudo cambiar el póster. Vuelve a intentarlo.', 'error');
   } finally {
-    saving = false;
-    updateControls();
+    finishMutation();
   }
 }
 
+async function uploadImage(file) {
+  if (!file || mutation) return;
+  if (file.size > maxImageBytes) {
+    showStatus('La imagen supera los 10 MB.', 'error');
+    return;
+  }
+  if (!imageTypes.has(file.type) && !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+    showStatus('Selecciona una imagen PNG, JPEG, WebP o GIF.', 'error');
+    return;
+  }
+  if (file.size === 0) {
+    showStatus('La imagen está vacía. Selecciona otro archivo.', 'error');
+    return;
+  }
+
+  beginMutation('upload');
+  showStatus('Subiendo imagen…');
+  let uploadedButton;
+  try {
+    const state = await requestGallery({
+      url: `${endpoint}/imagenes`,
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-Poster-Name': encodeURIComponent(file.name),
+      },
+      body: file,
+      timeoutMs: 90000,
+    });
+    renderGallery(state);
+    const uploadedPoster = state.posters.find(({ id }) => id === state.uploaded_id);
+    showStatus(uploadedPoster ? `«${uploadedPoster.title}» ya está en la galería.` : 'Imagen añadida a la galería.', 'success');
+    if (document.hasFocus() && document.activeElement === upload) {
+      uploadedButton = catalogButtons.find(({ id }) => id === state.uploaded_id)?.button;
+    }
+  } catch (error) {
+    showStatus(error.detail || 'No se pudo subir la imagen. Vuelve a intentarlo.', 'error');
+  } finally {
+    finishMutation();
+  }
+  uploadedButton?.focus();
+}
+
+upload.addEventListener('click', () => { if (!mutation) fileInput.click(); });
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files[0];
+  fileInput.value = '';
+  uploadImage(file);
+});
 restore.addEventListener('click', () => savePoster(null));
 retry.addEventListener('click', syncGallery);
 document.addEventListener('visibilitychange', syncGallery);

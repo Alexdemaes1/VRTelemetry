@@ -7,3 +7,4 @@ venv/
 .recordings/
 /.poster-selection.json
 /.poster-selection.json.*.tmp
+/.poster-uploads/
