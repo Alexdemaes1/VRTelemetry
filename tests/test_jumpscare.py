@@ -49,6 +49,22 @@ class JumpscareTests(unittest.TestCase):
         self.assertEqual(len(recorded), 1)
         self.assertIn('"label":"7"', recorded[0])
 
+    def test_pages_and_code_are_revalidated_after_a_deploy(self):
+        for path in ("/", "/shitpost", "/static/xr.js", "/static/gallery.js"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertEqual(response.headers["cache-control"], "no-cache", path)
+        # Cada versión del código tiene su propia URL: la caché vieja de la Quest no sirve.
+        home = self.client.get("/").text
+        self.assertIn(f'src="/static/xr.js?v={main.CODE_VERSION}"', home)
+        self.assertIn(f'"/static/room.js": "/static/room.js?v={main.CODE_VERSION}"', home)
+        self.assertIn(f"/static/gallery.js?v={main.CODE_VERSION}", self.client.get("/shitpost").text)
+        dashboard = self.client.get("/dashboard").text
+        self.assertIn(f"from '/static/room.js?v={main.CODE_VERSION}'", dashboard)
+        self.assertIn('"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js"', dashboard)
+        # Las respuestas que ya fijan su propia caché se respetan.
+        self.assertEqual(self.client.get("/api/galeria").headers["cache-control"], "no-store")
+
 
 if __name__ == "__main__":
     unittest.main()

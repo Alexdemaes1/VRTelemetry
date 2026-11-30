@@ -9,6 +9,7 @@ y los eventos para reconstruir los CSV de entrenamiento después de la sesión.
 """
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -32,6 +33,17 @@ from recordings import append_packet, capture_packet, recorded_packets
 app = FastAPI(title="XR DATA LAB v5")
 HERE = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+
+@app.middleware("http")
+async def revalidate_code(request: Request, call_next):
+    """Páginas y /static sin Cache-Control propio: el navegador (también el de la Quest)
+    pregunta siempre si hay versión nueva (respuesta 304 si no). Sin esto, tras un
+    despliegue las gafas podían seguir horas con el JS antiguo aunque recargaran."""
+    response = await call_next(request)
+    if "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,20}$")
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -98,19 +110,46 @@ async def broadcast(device_id: str, message: dict) -> None:
             dashboard_clients.pop(ws, None)
 
 
+def _code_version() -> str:
+    """Huella del JS/CSS de /static: cambia con cada despliegue que toque el código."""
+    digest = hashlib.sha256()
+    for path in sorted((HERE / "static").rglob("*")):
+        if path.is_file() and path.suffix in (".js", ".css"):
+            digest.update(path.relative_to(HERE).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+CODE_VERSION = _code_version()
+_ASSET_RE = re.compile(r"(/static/[\w./-]+\.(?:js|css))(?![?\w])")
+
+
+def versioned(html: str) -> str:
+    """Pone ?v=<versión> a los JS/CSS de la página y, en el import map, a los módulos que
+    se importan entre sí (xr.js → room.js, audio.js). Al cambiar la URL, un navegador que
+    tenga en caché el código de antes (la Quest, por ejemplo) ya no puede reutilizarlo."""
+    html = _ASSET_RE.sub(rf"\1?v={CODE_VERSION}", html)
+    modules = {f"/static/{p.name}": f"/static/{p.name}?v={CODE_VERSION}" for p in sorted((HERE / "static").glob("*.js"))}
+    return html.replace('"imports": {', '"imports": { ' + json.dumps(modules)[1:-1] + ",", 1)
+
+
+def page(name: str) -> HTMLResponse:
+    return HTMLResponse(versioned((HERE / name).read_text(encoding="utf-8")))
+
+
 @app.get("/")
 async def home():
-    return FileResponse(HERE / "index.html")
+    return page("index.html")
 
 
 @app.get("/dashboard")
 async def dashboard():
-    return FileResponse(HERE / "dashboard.html")
+    return page("dashboard.html")
 
 
 @app.get("/shitpost")
 def gallery_page():
-    return FileResponse(HERE / "gallery.html")
+    return page("gallery.html")
 
 
 @app.get("/api/galeria")
@@ -210,7 +249,7 @@ def gallery_file(kind: str, filename: str):
 
 def dataset_page(page: str, title: str) -> HTMLResponse:
     template = Template((HERE / "demo.html").read_text(encoding="utf-8"))
-    return HTMLResponse(template.substitute(page=page, title=title))
+    return HTMLResponse(versioned(template.substitute(page=page, title=title)))
 
 
 @app.get("/demo", response_class=HTMLResponse)
