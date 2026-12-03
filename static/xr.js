@@ -47,6 +47,7 @@ function openSocket() {
     const scareId = typeof d.scare === 'number' ? d.scare : 0; // sin campo = aún no ha habido ninguno
     if (net.scareSeen !== null && scareId !== net.scareSeen) scare.queueRemote();
     net.scareSeen = scareId;
+    if (d.pred && typeof d.pred === 'object') predictor.onAck(d.pred);
     if (typeof d.recorded === 'boolean') {
       const archive = $('archiveStatus');
       archive.textContent = d.recorded ? 'Guardado' : 'Error de guardado';
@@ -94,8 +95,10 @@ const sendHz = () => net.sentTimes.length;
 const evq = [];
 let evSeq = 0;
 function emit(type, extra = {}) {
-  evq.push({ type, n: ++evSeq, t: Math.round(performance.now() * 10) / 10, ...extra });
+  const ev = { type, n: ++evSeq, t: Math.round(performance.now() * 10) / 10, ...extra };
+  evq.push(ev);
   if (evq.length > 500) evq.shift();
+  return ev;
 }
 
 // ───────────────────────────── Escena ─────────────────────────────
@@ -230,6 +233,7 @@ function resetCapture() {
     clearInk(h);
   }
   keypad.setHeader(labelTotal);
+  predictor.reset();
 }
 
 const tipCoords = (p) => ({ x: r5(p.x), y: r5(p.y), z: r5(p.z) });
@@ -267,6 +271,8 @@ function pressKey(b, hand) {
   const now = performance.now() / 1000;
   keypad.press(b, now);
   if (b.key === 'BORRAR') { clearAll('keypad', hand); return; }
+  if (b.key === 'PREDECIR') { predictor.request(hand); return; }
+  if (b.key === 'C') { predictor.resetCalc(); return; }
   const hasInk = Object.values(hands).some((h) => h.inking || h.hasCompletedStroke);
   for (const h of Object.values(hands)) clearInk(h);
   if (hasInk) {
@@ -282,6 +288,83 @@ function pressKey(b, hand) {
   emit('clear', { hand, reason: 'label' });
   keypad.setHeader(labelTotal);
 }
+// ───────────────────────────── Predicción y calculadora ─────────────────────────────
+// PREDECIR manda un evento predict con el dibujo actual. El servidor ejecuta la ETL y el modelo
+// que el grupo subió en /entregas para estas gafas y devuelve la etiqueta en el ACK ("pred").
+// Las etiquetas que llegan se van juntando en una cuenta: 1, 2, + y 5 dan 12 + 5 = 17.
+const PRED_TIMEOUT_MS = 45000;
+const predictor = (() => {
+  let pending = null;       // { n, at } de la petición en marcha
+  let tokens = [];          // cuenta: ['12', '+', '5']
+  let lastResult = null;    // resultado de la última cuenta terminada
+  let hideAt = 0;
+  const isOp = (t) => OPERATORS.includes(t);
+  const text = () => tokens.map((t) => glyph(t)).join(' ');
+
+  function evaluate() {
+    if (tokens.length < 3 || isOp(tokens[tokens.length - 1])) return null;
+    const vals = [Number(tokens[0])], ops = [];
+    for (let k = 1; k < tokens.length; k += 2) {
+      const op = tokens[k], v = Number(tokens[k + 1]);
+      if (op === '*' || op === '/') {
+        if (op === '/' && v === 0) return { error: 'no se puede dividir entre 0' };
+        vals[vals.length - 1] = op === '*' ? vals[vals.length - 1] * v : vals[vals.length - 1] / v;
+      } else { ops.push(op); vals.push(v); }
+    }
+    let r = vals[0];
+    ops.forEach((op, k) => { r = op === '+' ? r + vals[k + 1] : r - vals[k + 1]; });
+    return { value: Math.round(r * 1e6) / 1e6 };
+  }
+  function show(title, kind = 'ok', note = '') {
+    const res = evaluate();
+    let big = text();
+    if (res && res.value !== undefined) big += ` = ${res.value}`;
+    if (res && res.error) note = note || res.error;
+    keypad.showPopup({ title, big, note, kind });
+    hideAt = performance.now() + 20000;
+  }
+  function add(label) {
+    if (isOp(label)) {
+      if (!tokens.length) {
+        if (lastResult === null) { show(`El modelo dice: ${glyph(label)}`, 'ok', 'Empieza la cuenta con un número'); return; }
+        tokens = [String(lastResult)];
+      }
+      if (isOp(tokens[tokens.length - 1])) tokens[tokens.length - 1] = label; else tokens.push(label);
+    } else if (tokens.length && !isOp(tokens[tokens.length - 1])) {
+      tokens[tokens.length - 1] = tokens[tokens.length - 1] === '0' ? label : tokens[tokens.length - 1] + label;
+    } else tokens.push(label);
+    const res = evaluate();
+    if (res && res.value !== undefined) lastResult = res.value;
+    show(`El modelo dice: ${glyph(label)}`);
+  }
+  function request(hand) {
+    if (pending) { show('Pensando…', 'wait', 'Todavía estoy con el dibujo anterior'); return; }
+    const hasInk = Object.values(hands).some((h) => h.inking || h.hasCompletedStroke);
+    if (!hasInk) { show('Antes de predecir', 'error', 'Dibuja algo y después pulsa PREDECIR'); return; }
+    if (!net.socket || net.socket.readyState !== WebSocket.OPEN) { show('Sin conexión', 'error', 'Conecta las gafas al servidor para predecir'); return; }
+    for (const h of Object.values(hands)) clearInk(h);
+    lastLabel = null;
+    const ev = emit('predict', { hand });
+    emit('clear', { hand, reason: 'predict' });
+    pending = { n: ev.n, at: performance.now() };
+    show('Pensando…', 'wait');
+  }
+  function onAck(pred) {
+    if (!pending || pred.n !== pending.n || pred.s !== net.sessionId || pred.pensando) return;
+    pending = null;
+    if (typeof pred.etiqueta === 'string' && LABEL_KEYS.includes(pred.etiqueta)) add(pred.etiqueta);
+    else show('No he podido predecir', 'error', pred.error || 'Respuesta desconocida del servidor');
+  }
+  function resetCalc() { tokens = []; lastResult = null; keypad.showPopup(null); }
+  function update() {
+    const now = performance.now();
+    if (pending && now - pending.at > PRED_TIMEOUT_MS) { pending = null; show('Sin respuesta', 'error', 'El servidor no ha contestado. Prueba otra vez'); }
+    if (!pending && hideAt && now > hideAt) { hideAt = 0; keypad.showPopup(null); }
+  }
+  function reset() { pending = null; resetCalc(); }
+  return { request, onAck, resetCalc, update, reset, get tokens() { return tokens.slice(); } };
+})();
+
 function radioClick(hand) {
   audio.init(); audio.nextStation();
   emit('music', { hand, station: audio.stationName });
@@ -733,6 +816,7 @@ renderer.setAnimationLoop((time, frame) => {
   room.update(now, head.pos);
   placePanel(dt, inXR);
   scare.update(now);
+  predictor.update();
 
   frames++; if (now - fpsT >= 1) { fps = frames; frames = 0; fpsT = now; }
   if (now - lastPanel > 0.12 && panel.group.visible) { lastPanel = now; panel.draw(head.pos); }
@@ -796,6 +880,8 @@ canvas.addEventListener('pointerleave', () => { desk.down = false; desk.hoverBtn
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.target.tagName === 'INPUT') return;
   if (e.key === 'c' || e.key === 'C') { clearAll('keyboard', 'right'); }
+  if (e.key === 'Enter' || e.key === '?' || e.key === 'p' || e.key === 'P') { e.preventDefault(); audio.init(); pressKey(keypad.buttons.find((x) => x.key === 'PREDECIR'), 'right'); }
+  if (e.key === 'n' || e.key === 'N') pressKey(keypad.buttons.find((x) => x.key === 'C'), 'right');
   // 0-9 y + - * / (también x para multiplicar) clasifican como la botonera
   const key = e.key === 'x' || e.key === 'X' ? '*' : e.key;
   const b = LABEL_KEYS.includes(key) && keypad.buttons.find((x) => x.key === key);
@@ -843,4 +929,4 @@ setInterval(() => {
 }, 250);
 checkXR();
 window.__xrReady = true;
-window.xrLab = { hands, net, desk, head, evq, keypad, audio, radio, panel, labelCounts }; // para curiosear desde la consola del navegador
+window.xrLab = { hands, net, desk, head, evq, keypad, audio, radio, panel, labelCounts, predictor }; // para curiosear desde la consola del navegador

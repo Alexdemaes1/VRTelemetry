@@ -265,8 +265,9 @@ export function makeBoard() {
 }
 
 // ───────────────────────────── botonera 0-9 + operaciones ─────────────────────────────
-// Diseño 4×4: 1 2 3 + / 4 5 6 − / 7 8 9 × / [ 0 0 ] [BORRAR] ÷
+// Diseño 4×5: 1 2 3 + / 4 5 6 − / 7 8 9 × / [ 0 0 ] [BORRAR] ÷ / [PREDECIR] [C]
 // La etiqueta que viaja en los datos es ASCII (+ - * /); en la botonera se ve + − × ÷.
+// PREDECIR pide al servidor lo que dice el modelo del grupo (/entregas); C empieza otra cuenta.
 export const OPERATORS = ['+', '-', '*', '/'];
 export const LABEL_KEYS = [...'0123456789', ...OPERATORS];
 export const KEY_GLYPHS = { '+': '+', '-': '−', '*': '×', '/': '÷' };
@@ -276,11 +277,14 @@ const KEYS = [
   ['4', 0, 1, 1], ['5', 1, 1, 1], ['6', 2, 1, 1], ['-', 3, 1, 1],
   ['7', 0, 2, 1], ['8', 1, 2, 1], ['9', 2, 2, 1], ['*', 3, 2, 1],
   ['0', 0, 3, 2], ['BORRAR', 2, 3, 1], ['/', 3, 3, 1],
+  ['PREDECIR', 0, 4, 3], ['C', 3, 4, 1],
 ];
+const ROWS = 5;
+const WIDE_TEXT = { BORRAR: 52, PREDECIR: 64, C: 120 };
 const KB = 0.085, KG = 0.012; // tamaño de botón y hueco (m)
 export function makeKeypad() {
   const g = new THREE.Group();
-  const W = 4 * KB + 5 * KG, H = 4 * KB + 5 * KG + 0.07;
+  const W = 4 * KB + 5 * KG, H = ROWS * KB + (ROWS + 1) * KG + 0.07;
   const plate = new THREE.Mesh(new THREE.BoxGeometry(W, H, 0.02), new THREE.MeshLambertMaterial({ color: 0x2a2238 }));
   plate.position.set(0, -0.035, -0.012); g.add(plate);
   const header = canvasTexture(640, 112, () => {});
@@ -327,7 +331,7 @@ export function makeKeypad() {
   }
   function press(b, now) {
     b.pressT = now;
-    if (b.key !== 'BORRAR') {
+    if (LABEL_KEYS.includes(b.key)) {
       const c = flashTex.userData.canvas, ctx = c.getContext('2d');
       ctx.clearRect(0, 0, 512, 256); ctx.textAlign = 'center';
       ctx.fillStyle = '#12b886'; ctx.font = 'bold 200px system-ui'; ctx.fillText(`${glyph(b.key)} ✓`, 256, 200);
@@ -343,21 +347,56 @@ export function makeKeypad() {
     flash.material.opacity = a < 0.9 ? 1 - Math.max(0, a - 0.4) / 0.5 : 0;
     flash.position.y = H / 2 + 0.12 + Math.min(a, 0.9) * 0.05;
   }
+  // Popup de la predicción y de la cuenta, encima de la botonera
+  const popTex = canvasTexture(1024, 360, () => {});
+  const pop = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46 * 360 / 1024), new THREE.MeshBasicMaterial({ map: popTex, transparent: true, depthWrite: false }));
+  pop.position.set(0, H / 2 + 0.33, 0.03); pop.visible = false; g.add(pop);
+  // showPopup({ title, big, note, kind }) con kind = 'ok' | 'wait' | 'error'; showPopup(null) lo oculta
+  function showPopup(info) {
+    pop.visible = !!info;
+    if (!info) return;
+    const c = popTex.userData.canvas, ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    rr(ctx, 8, 8, c.width - 16, c.height - 16, 48);
+    ctx.fillStyle = 'rgba(20,16,34,0.92)'; ctx.fill();
+    ctx.lineWidth = 10; ctx.strokeStyle = info.kind === 'error' ? '#ff6b6b' : info.kind === 'wait' ? '#ffd43b' : '#9775fa'; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#c5b8ff'; ctx.font = 'bold 44px system-ui';
+    ctx.fillText(info.title || '', 512, 66);
+    if (info.big) {
+      let size = 150; ctx.font = `bold ${size}px system-ui`;
+      while (size > 60 && ctx.measureText(info.big).width > 940) { size -= 10; ctx.font = `bold ${size}px system-ui`; }
+      ctx.fillStyle = '#fff'; ctx.fillText(info.big, 512, 190);
+    }
+    if (info.note) {
+      ctx.fillStyle = info.kind === 'error' ? '#ffa8a8' : '#e9ecef';
+      const words = String(info.note).split(' '); const lines = []; let line = '';
+      ctx.font = '36px system-ui';
+      for (const w of words) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > 920 && line) { lines.push(line); line = w; } else line = t; }
+      lines.push(line);
+      const shown = lines.slice(0, info.big ? 1 : 4);
+      const y0 = info.big ? 300 : 180 - (shown.length - 1) * 22;
+      shown.forEach((l, k) => ctx.fillText(l, 512, y0 + k * 46));
+    }
+    popTex.needsUpdate = true;
+  }
   g.userData = { kind: 'keypad', hit: [plate, handle, ...buttons.flatMap((b) => [b.mesh, b.pad])] };
-  return { group: g, buttons, handle, plate, setHover, press, update, setHeader, get total() { return total; } };
+  return { group: g, buttons, handle, plate, setHover, press, update, setHeader, showPopup, get total() { return total; } };
 }
 function drawKey(ctx, w, h, key, hover) {
   ctx.clearRect(0, 0, w, h);
   rr(ctx, 6, 6, w - 12, h - 12, 40);
   const g = ctx.createLinearGradient(0, 0, 0, h);
   if (key === 'BORRAR') { g.addColorStop(0, hover ? '#ff8787' : '#fa5252'); g.addColorStop(1, hover ? '#fa5252' : '#c92a2a'); }
+  else if (key === 'PREDECIR') { g.addColorStop(0, hover ? '#b197fc' : '#9775fa'); g.addColorStop(1, hover ? '#9775fa' : '#6741d9'); }
+  else if (key === 'C') { g.addColorStop(0, hover ? '#ced4da' : '#868e96'); g.addColorStop(1, hover ? '#868e96' : '#495057'); }
   else if (OPERATORS.includes(key)) { g.addColorStop(0, hover ? '#a5d8ff' : '#fff4e6'); g.addColorStop(1, hover ? '#74c0fc' : '#ffd8a8'); }
   else { g.addColorStop(0, hover ? '#a5d8ff' : '#f8f9fa'); g.addColorStop(1, hover ? '#74c0fc' : '#dee2e6'); }
   ctx.fillStyle = g; ctx.fill();
   if (hover) { ctx.lineWidth = 12; ctx.strokeStyle = '#1971c2'; ctx.stroke(); }
-  ctx.fillStyle = key === 'BORRAR' ? '#fff' : OPERATORS.includes(key) ? '#d9480f' : '#2a2238';
+  ctx.fillStyle = WIDE_TEXT[key] ? '#fff' : OPERATORS.includes(key) ? '#d9480f' : '#2a2238';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = key === 'BORRAR' ? 'bold 52px system-ui' : 'bold 170px system-ui';
+  ctx.font = `bold ${WIDE_TEXT[key] || 170}px system-ui`;
   ctx.fillText(glyph(key), w / 2, h / 2 + 8);
 }
 

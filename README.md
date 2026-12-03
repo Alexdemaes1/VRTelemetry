@@ -45,6 +45,7 @@ código, un grito sintetizado y las emisoras generadas; la app funciona igual).
 | Portátil del profe | `https://<app>.onrender.com/dashboard` | Ve todas las gafas y las graba todas (respaldo). |
 | Explorador de datasets | `https://<app>.onrender.com/demo` | Reproduce ejemplos y capturas del servidor, revisa etiquetas y descarga los dos CSV. |
 | Procesar CSV | `https://<app>.onrender.com/procesar-csv` | Importa los CSV crudos del dashboard y genera los dos datasets. |
+| Entregas (portátil del grupo) | `https://<app>.onrender.com/entregas` | El grupo escribe el ID de sus gafas y sube su ETL y su modelo. En las gafas, **PREDECIR** enseña lo que dice su modelo. |
 | Galería shitpost | `https://<app>.onrender.com/shitpost` | Sube y elige el cartel del taller, la imagen y el sonido del jumpscare y las canciones de la radio. Con **Lanzar jumpscare** salta a la vez en todas las gafas conectadas, sin cortar el envío de datos. |
 
 Para abrir el explorador, el procesador o la galería, entra directamente en su URL.
@@ -142,6 +143,46 @@ y sigue en `(0.13, 0.18, -0.40)` a los 1016 ms, **posiciones.csv** tiene dos fil
 y `(dx, dy, dz) = (0.03, -0.02, 0)`. Si hay otro trazo, las diferencias empiezan de nuevo
 al llegar a su segunda muestra.
 
+## Entregas: vuestro modelo en las gafas
+
+La entrega oficial de la actividad (la ETL de Infraestructura y el modelo de Aprendizaje
+Automático) se hace en **Canvas**. `/entregas` sirve para verla funcionar en las gafas:
+
+1. En el portátil, el grupo abre `/entregas`, escribe el ID de sus gafas y sube `etl.py`,
+   `modelo.py` y un único archivo de modelo (`.joblib`, `.pkl` u `.onnx`). Para cambiar de
+   modelo se sube otro archivo, que sustituye al anterior. Sin `etl.py` se usa `datasets.py`.
+2. Al subir, se prueba todo con `entregas/ejemplos/muestra.csv`: % de coincidencia de su ETL
+   con `datasets.py` y aciertos del modelo con las etiquetas ocultas. Solo pasa a las gafas si
+   funciona; si no, las gafas siguen con la versión anterior.
+3. En las gafas (con la app abierta) dibujan y pulsan **PREDECIR**: sale un popup con la
+   predicción. Las predicciones seguidas forman una cuenta (`1`, `2`, `+`, `5` da `12 + 5 = 17`)
+   y **C** empieza otra. En el simulador: <kbd>Enter</kbd> o <kbd>P</kbd> predice y <kbd>N</kbd> es C.
+
+Lo que se reparte a los alumnos es corto: `docs/CONTRATO_DE_DATOS.md` (qué entra y qué sale),
+las plantillas `entregas/plantillas/etl.py` y `modelo.py` (vacías), `muestra.csv` y
+`entregas/requirements-alumnos.txt`. Todo se descarga desde la propia página.
+
+Cómo funciona por dentro: las gafas mandan un evento `predict`. El servidor guarda las últimas
+filas de cada gafa en el mismo formato que el CSV del dashboard, recorta las del dibujo actual
+(desde la última etiqueta, borrado o predicción), cambia el `predict` por un `label` con `"?"` y
+ejecuta la ETL y el modelo del grupo. El resultado vuelve a las gafas en el ACK (campo `pred`).
+El código de los alumnos nunca se importa en el servidor: `entregas/ejecutor.py` lo ejecuta en
+un subproceso `python -I -B` con entorno vacío, límite de tiempo, un hook de auditoría que
+bloquea red, procesos y archivos fuera de la entrega y, en Linux, límites de memoria y CPU. Solo
+corre una ejecución a la vez. El evento `predict` y su `clear` (`reason: predict`) quedan en los
+CSV grabados; `datasets.py` descarta ese dibujo porque no tiene etiqueta.
+
+Variables de entorno opcionales: `CODIGO_CLASE` (si se define, hace falta para subir o quitar),
+`ENTREGAS_DIR`, `ENTREGAS_TIMEOUT` (120 s), `PREDICCION_TIMEOUT` (30 s), `ENTREGAS_MEM_MB` (2048).
+
+**Ojo con Render gratis:** el disco es efímero. Al reiniciar o redesplegar se borra lo subido en
+`/entregas` y los grupos tienen que volver a subirlo (para eso está la entrega de Canvas). Con un
+disco persistente, apunta `ENTREGAS_DIR` a él.
+
+Para el profesorado: `entregas/ejemplos/entrega_ejemplo/` es una entrega que funciona (su
+`etl.py` llama a `datasets.py`, así que no se reparte). `entrenar_ejemplo.py` reentrena su modelo
+con los CSV de clase y `generar_muestra.py` regenera `muestra.csv`.
+
 ## Dentro de VR
 1. **Gatillo** mantenido: dibuja un número (la pizarra con cuadrícula es solo referencia).
 2. Suelta, **apunta a la botonera** (a tu derecha) y pulsa con el gatillo lo que has escrito:
@@ -227,6 +268,7 @@ en el plan gratuito de Render el disco se borra al reiniciar o redesplegar, y co
 | `static/room.js` | Sala, carteles, pizarra, botonera (0-9 y + − × ÷) y radio (compartido con el dashboard) |
 | `static/audio.js` | Radio (8 emisoras generadas con Web Audio + canciones subidas) y grito del jumpscare |
 | `dashboard.html` | Vista 3D + grabadora CSV |
+| `entregas/` | Página `/entregas`, ejecutor aislado, plantillas, `muestra.csv` y entrega de ejemplo |
 | `requirements.txt`, `render.yaml` | Dependencias y configuración de Render |
 | `docs/` | Contexto del proyecto e informe para los profes |
 

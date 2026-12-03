@@ -16,6 +16,9 @@ CSV_COLUMNS = ('drawing_id', 'device_id', 'session_id', 'label', 'stroke', 'hand
 LEGACY_ENDPOINT_MS = 50
 # Dígitos y signos de operación (la botonera los muestra como + − × ÷).
 LABELS = frozenset('0123456789+-*/')
+# En /entregas la plataforma oculta la cifra de cada evento label antes de dárselo a
+# la ETL de los alumnos. El evento se mantiene porque marca el final del dibujo.
+HIDDEN_LABEL = '?'
 
 
 def _number(value):
@@ -190,7 +193,7 @@ def _process_packet(capture, packet, drawings, stats):
         elif kind == 'label':
             raw_label = event.get('label')
             label = str(raw_label)
-            if label in LABELS:
+            if label in LABELS or label == HIDDEN_LABEL:
                 # La app antigua emitía la etiqueta antes de cerrar la tinta
                 # activa. Esos cierres, si están en el mismo paquete, le pertenecen.
                 for following_index in range(index + 1, len(events)):

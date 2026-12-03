@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XR Data Lab · Entregas</title>
+<style>
+  :root{--bg:#0d131d;--card:#151e2c;--line:#2b3a51;--ink:#eef4ff;--muted:#93a3b8;--blue:#3d9bff;--ok:#5ee69a;--bad:#ff7b7b;--warn:#ffd36a;--info:#8fc4ff;--field:#0f1622;--violet:#9775fa}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.45}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:18px 16px 4px;max-width:1100px;margin:0 auto}
+  h1{margin:0;font-size:1.5rem} h2{margin:0 0 10px;font-size:1.12rem} h3{margin:16px 0 6px;font-size:.98rem}
+  a{color:var(--blue)} .muted{color:var(--muted)} .small{font-size:.85rem}
+  nav a{margin-left:14px;font-weight:600;text-decoration:none}
+  main{display:grid;gap:16px;padding:12px 16px 40px;max-width:1100px;margin:0 auto}
+  code{font-family:ui-monospace,Consolas,monospace;font-size:.88em;background:#0f1622;border:1px solid #243248;border-radius:5px;padding:0 4px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;min-width:0}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px}
+  .downloads{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+  .downloads a{background:#23314a;border:1px solid #34476a;border-radius:10px;padding:7px 11px;font-weight:700;font-size:.86rem;text-decoration:none;color:var(--ink)}
+  .downloads a:hover{background:#2b3d5c} .downloads a.doc{background:#1f5fae;border-color:#2f78d0}
+  label{display:block;font-weight:600;margin:12px 0 4px;font-size:.9rem}
+  label .muted{font-weight:400}
+  input[type=text],input[type=password]{width:100%;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:1rem}
+  #gafas{text-transform:uppercase;font-weight:700;letter-spacing:.04em}
+  input[type=file]{max-width:100%;color:var(--muted);font-size:.88rem}
+  button{background:#23314a;color:var(--ink);border:1px solid #34476a;border-radius:10px;padding:9px 13px;font-weight:700;cursor:pointer;font-size:.92rem}
+  button:hover{background:#2b3d5c} button.primary{background:#1f5fae;border-color:#2f78d0} button.primary:hover{background:#2770c6}
+  button.danger{background:transparent;border-color:#7a3b3b;color:var(--bad);font-size:.82rem;padding:6px 10px}
+  button:disabled{opacity:.5;cursor:default}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .pill{font-size:.78rem;padding:3px 9px;border-radius:999px;background:#22304a;font-weight:700;white-space:nowrap;display:inline-block}
+  .pill.ok{background:#173a2a;color:var(--ok)} .pill.bad{background:#3a1d22;color:var(--bad)}
+  .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.info{color:var(--info)}
+  .checks{list-style:none;padding:0;margin:8px 0}
+  .checks li{padding:6px 10px;border-left:3px solid var(--line);margin:4px 0;background:var(--field);border-radius:0 8px 8px 0;font-size:.88rem;white-space:pre-wrap;word-break:break-word}
+  .checks li.ok{border-color:var(--ok)} .checks li.info{border-color:var(--info)} .checks li.aviso{border-color:var(--warn)} .checks li.error{border-color:var(--bad)}
+  .checks b{font-weight:700;margin-right:6px}
+  pre{background:var(--field);border-radius:10px;padding:10px;overflow:auto;max-height:220px;font-size:.8rem;white-space:pre-wrap}
+  .kpis{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-end;margin:10px 0 2px}
+  .kpis div{min-width:120px}
+  .big{font-size:2rem;font-weight:800;line-height:1.05}
+  .empty{padding:24px;text-align:center;color:var(--muted);border:1px dashed #3a4b66;border-radius:12px}
+  .spinner{display:inline-block;width:12px;height:12px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite;vertical-align:-2px;margin-right:6px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  details summary{cursor:pointer;font-weight:600;margin-top:10px}
+  table{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
+  td,th{padding:6px 8px;border-bottom:1px solid #243248;text-align:left}
+  th{color:var(--muted);font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em}
+  .pred{font-size:1.4rem;font-weight:800;color:var(--violet)}
+  #msg{min-height:1.4em}
+</style>
+</head>
+<body>
+<header>
+  <h1>Entregas · vuestro modelo en las gafas</h1>
+  <nav><a href="/">Gafas y simulador</a><a href="/dashboard">Dashboard</a></nav>
+</header>
+<main>
+  <section class="card">
+    <p style="margin-top:0">La entrega oficial se hace en <b>Canvas</b>. Esta página sirve para ver vuestro trabajo funcionando en las gafas: desde el portátil, escribid el ID de vuestras gafas y subid vuestra ETL y vuestro modelo. Después, en las gafas, dibujad un número o una operación y pulsad <b>PREDECIR</b> en la botonera: saldrá lo que dice vuestro modelo. Si seguís dibujando y prediciendo, las gafas van haciendo la cuenta (por ejemplo 12 + 5 = 17). La tecla <b>C</b> empieza otra cuenta.</p>
+    <p class="muted small" style="margin-bottom:0">Qué entra y qué sale de cada archivo está en el contrato de datos y en la cabecera de las plantillas.</p>
+    <div class="downloads">
+      <a class="doc" href="/entregas/descargas/CONTRATO_DE_DATOS.md">Contrato de datos</a>
+      <a href="/entregas/descargas/etl.py">Plantilla etl.py</a>
+      <a href="/entregas/descargas/modelo.py">Plantilla modelo.py</a>
+      <a href="/entregas/descargas/muestra.csv">muestra.csv</a>
+      <a href="/entregas/descargas/requirements-alumnos.txt">requirements-alumnos.txt</a>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>1 · Subir a vuestras gafas</h2>
+      <form id="form">
+        <label for="gafas">ID de vuestras gafas <span class="muted">(el que aparece en las gafas, por ejemplo Q03)</span></label>
+        <input id="gafas" type="text" list="conectadas" maxlength="20" autocomplete="off" required>
+        <datalist id="conectadas"></datalist>
+        <div id="codigoBox" hidden>
+          <label for="codigo">Código de clase</label>
+          <input id="codigo" type="password" autocomplete="off">
+        </div>
+        <label for="etl">etl.py <span class="muted">(Infraestructura; si no lo subís, se usa la ETL de referencia)</span></label>
+        <input id="etl" type="file" accept=".py">
+        <label for="modelo">modelo.py</label>
+        <input id="modelo" type="file" accept=".py">
+        <label for="archivo">Archivo del modelo <span class="muted">(.joblib, .pkl o .onnx; solo uno)</span></label>
+        <input id="archivo" type="file" accept=".joblib,.pkl,.pickle,.onnx">
+        <p class="muted small">Lo que no subáis se queda como estaba. Para cambiar de modelo, subid otro archivo: sustituye al anterior. Al subir se prueba todo con <code>muestra.csv</code> y solo pasa a las gafas si funciona.</p>
+        <div class="row">
+          <button class="primary" id="enviar" type="submit">Subir y comprobar</button>
+          <span id="msg" class="small"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>2 · Estado de las gafas <span id="estadoId" class="muted"></span></h2>
+      <div id="estado"><div class="empty">Escribe el ID de tus gafas para ver qué tienen cargado.</div></div>
+    </section>
+  </div>
+
+  <section class="card" id="informeCard" hidden>
+    <h2>Última comprobación</h2>
+    <div id="informe"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const GLIFO = { '+': '+', '-': '−', '*': '×', '/': '÷' };
+const glifo = (e) => GLIFO[e] ?? e;
+const NIVEL = { ok: 'Bien', info: 'Info', aviso: 'Aviso', error: 'Error' };
+const ID_RE = /^[A-Za-z0-9_-]{1,20}$/;
+const VACIO = '<div class="empty">Escribe el ID de tus gafas para ver qué tienen cargado.</div>';
+let actual = '';
+let ultimaFecha = null;
+
+const gafasId = () => $('gafas').value.trim().toUpperCase();
+const hora = (iso) => (iso ? new Date(iso).toLocaleString() : '');
+const pct = (v) => (v === null || v === undefined ? '?' : `${v} %`);
+
+async function cargarConfig() {
+  try { $('codigoBox').hidden = !(await (await fetch('/api/entregas/config')).json()).requiere_codigo; } catch (_) {}
+}
+
+async function cargarConectadas() {
+  try {
+    const d = await (await fetch('/devices', { cache: 'no-store' })).json();
+    $('conectadas').innerHTML = Object.values(d).filter((g) => g.connected)
+      .map((g) => `<option value="${esc(g.device_id)}">conectadas ahora</option>`).join('');
+  } catch (_) {}
+}
+
+function pintarEstado(e) {
+  $('estadoId').textContent = e.device_id;
+  const activa = e.activa ? '<span class="pill ok">Modelo activo</span>' : '<span class="pill bad">Sin modelo activo</span>';
+  const archivos = e.archivos_activos.length ? e.archivos_activos.map((a) => `<code>${esc(a)}</code>`).join(' ') : '<span class="muted">ninguno</span>';
+  const etl = e.archivos_activos.includes('etl.py') ? 'la vuestra (etl.py)' : 'la de referencia';
+  let html = `<div class="row" style="margin-top:0">${activa}${e.fecha ? `<span class="muted small">última subida: ${esc(hora(e.fecha))}</span>` : ''}</div>`;
+  html += `<p class="small">En las gafas: ${archivos}${e.activa ? ` · ETL: ${etl}` : ''}</p>`;
+  if (e.fecha && !e.activada && e.activa) html += '<p class="small warn">La última subida no funcionó: las gafas siguen con la versión anterior.</p>';
+  html += '<h3>Últimas predicciones</h3>';
+  if (!e.predicciones.length) html += '<p class="muted small">Todavía ninguna. Dibuja en las gafas y pulsa PREDECIR.</p>';
+  else {
+    html += '<table><tr><th>Hora</th><th>Predicción</th><th>Tiempo</th></tr>' + e.predicciones.map((p) =>
+      `<tr><td>${esc(new Date(p.fecha).toLocaleTimeString())}</td><td>${p.etiqueta !== undefined ? `<span class="pred">${esc(glifo(p.etiqueta))}</span>` : `<span class="bad small">${esc(p.error)}</span>`}</td><td>${p.segundos !== undefined ? esc(p.segundos) + ' s' : ''}</td></tr>`).join('') + '</table>';
+  }
+  if (e.fecha) html += '<div class="row"><button class="danger" id="quitar" type="button">Quitar todo de estas gafas</button></div>';
+  $('estado').innerHTML = html;
+  if ($('quitar')) $('quitar').onclick = quitar;
+  if (e.fecha !== ultimaFecha) { ultimaFecha = e.fecha; pintarInforme(e); }
+}
+
+function pintarInforme(e) {
+  const inf = e.informe;
+  $('informeCard').hidden = !inf;
+  if (!inf) return;
+  const comp = (inf.etl || {}).comparacion;
+  const met = (inf.modelo || {}).metricas;
+  let html = `<div class="row" style="margin-top:0">${e.activada ? '<span class="pill ok">Funciona: activo en las gafas</span>' : '<span class="pill bad">No funciona todavía</span>'}<span class="muted small">${esc(hora(e.fecha))} · subido: ${esc((e.subidos || []).join(', '))}</span></div>`;
+  html += '<div class="kpis">';
+  if (comp) html += `<div><div class="big">${pct(comp.global)}</div><div class="muted small">coincidencia de vuestra ETL con la de referencia</div></div>`;
+  if (met && met.exactitud !== null) html += `<div><div class="big">${pct(met.exactitud)}</div><div class="muted small">aciertos del modelo en muestra.csv (${met.aciertos} de ${met.n})</div></div>`;
+  html += '</div>';
+  if (comp) {
+    const p = comp.datasets.posiciones, d = comp.datasets.desplazamientos;
+    html += `<p class="muted small">Por partes (posiciones / desplazamientos): dibujos ${pct(p.dibujos)} / ${pct(d.dibujos)}, etiquetas ${pct(p.etiquetas)} / ${pct(d.etiquetas)}, filas por dibujo ${pct(p.filas)} / ${pct(d.filas)}, valores ${pct(p.valores)} / ${pct(d.valores)}.</p>`;
+    if (comp.diferencias && comp.diferencias.length) html += `<details><summary>Diferencias con la referencia</summary><ul class="small">${comp.diferencias.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
+  }
+  html += '<ul class="checks">' + (inf.comprobaciones || []).map((c) =>
+    `<li class="${esc(c.nivel)}"><b>${esc(NIVEL[c.nivel] || c.nivel)} · ${esc(c.paso)}</b>${esc(c.mensaje)}</li>`).join('') + '</ul>';
+  if (inf.salida_alumno) html += `<details><summary>Lo que imprimió vuestro código</summary><pre>${esc(inf.salida_alumno)}</pre></details>`;
+  $('informe').innerHTML = html;
+}
+
+async function cargarEstado() {
+  const id = gafasId();
+  if (!ID_RE.test(id)) return;
+  try {
+    const r = await fetch(`/api/gafas/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (r.ok && id === gafasId()) pintarEstado(await r.json());
+  } catch (_) {}
+}
+
+$('gafas').addEventListener('input', () => {
+  const id = gafasId();
+  if (id === actual) return;
+  actual = id; ultimaFecha = null;
+  $('informeCard').hidden = true;
+  try { localStorage.setItem('entregas_gafas', id); } catch (_) {}
+  if (ID_RE.test(id)) cargarEstado();
+  else { $('estadoId').textContent = ''; $('estado').innerHTML = VACIO; }
+});
+
+$('form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const id = gafasId();
+  if (!ID_RE.test(id)) { $('msg').innerHTML = '<span class="bad">El ID solo puede tener letras, números, - y _</span>'; return; }
+  const fd = new FormData();
+  fd.append('codigo', $('codigo').value);
+  if ($('etl').files[0]) fd.append('etl', $('etl').files[0]);
+  if ($('modelo').files[0]) fd.append('modelo', $('modelo').files[0]);
+  if ($('archivo').files[0]) fd.append('archivo_modelo', $('archivo').files[0]);
+  if ([...fd.keys()].length === 1) { $('msg').innerHTML = '<span class="bad">Elige al menos un archivo</span>'; return; }
+  $('enviar').disabled = true;
+  $('msg').innerHTML = '<span class="spinner"></span>Subiendo y probando con muestra.csv…';
+  try {
+    const r = await fetch(`/api/gafas/${encodeURIComponent(id)}`, { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!r.ok) { $('msg').innerHTML = `<span class="bad">${esc(d.detail || 'Error al subir')}</span>`; return; }
+    $('msg').innerHTML = d.activada ? '<span class="ok">Listo: ya podéis predecir en las gafas</span>' : '<span class="bad">No funciona todavía: mira la comprobación</span>';
+    ultimaFecha = null; pintarEstado(d);
+    for (const k of ['etl', 'modelo', 'archivo']) $(k).value = '';
+    $('informeCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (_) {
+    $('msg').innerHTML = '<span class="bad">No se pudo contactar con el servidor</span>';
+  } finally { $('enviar').disabled = false; }
+});
+
+async function quitar() {
+  const id = gafasId();
+  if (!confirm(`¿Quitar la ETL y el modelo de las gafas ${id}?`)) return;
+  const fd = new FormData();
+  fd.append('codigo', $('codigo').value);
+  const r = await fetch(`/api/gafas/${encodeURIComponent(id)}`, { method: 'DELETE', body: fd });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); alert(d.detail || 'No se pudo quitar'); return; }
+  ultimaFecha = null; $('informeCard').hidden = true; cargarEstado();
+}
+
+cargarConfig();
+cargarConectadas();
+setInterval(cargarConectadas, 10000);
+setInterval(cargarEstado, 3000);
+try { const g = localStorage.getItem('entregas_gafas'); if (g) { $('gafas').value = g; $('gafas').dispatchEvent(new Event('input')); } } catch (_) {}
+</script>
+</body>
+</html>

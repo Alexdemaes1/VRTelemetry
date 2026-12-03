@@ -25,6 +25,8 @@ from starlette.concurrency import run_in_threadpool
 
 from datasets import build_datasets, dataset_csv, read_recordings
 from demo_data import demo_packets
+from entregas.servicio import paquete_gafas
+from entregas.servicio import router as entregas_router
 from gallery import KINDS as GALLERY_KINDS
 from gallery import UploadError, delete_upload, gallery_state, save_upload, uploaded_file
 from gallery import select as gallery_select
@@ -33,6 +35,7 @@ from recordings import append_packet, capture_packet, recorded_packets
 app = FastAPI(title="XR DATA LAB v5")
 HERE = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+app.include_router(entregas_router)   # /entregas: ETL y modelo de cada grupo, y predicción en sus gafas
 
 
 @app.middleware("http")
@@ -428,6 +431,10 @@ async def xr_ws(websocket: WebSocket):
             ack = {"ack": counter, "t": data.get("t"), "server_time": now}
             if scare["id"]:
                 ack["scare"] = scare["id"]
+            # /entregas: guarda la fila y, si la gafa pidió una predicción, la lanza; el resultado vuelve en el ACK
+            pred = paquete_gafas(device_id, session_id, data, events, now)
+            if pred is not None:
+                ack["pred"] = pred
             recorded = capture_packet(device_id, session_id, data, events, now)
             if recorded is not None:
                 try:

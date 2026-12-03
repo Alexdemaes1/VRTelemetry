@@ -9,3 +9,5 @@ venv/
 /.poster-selection.json.*.tmp
 /.poster-uploads/
 /.gallery-uploads/
+/.entregas/
+/csv_safe/
