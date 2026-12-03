@@ -179,9 +179,18 @@ Variables de entorno opcionales: `CODIGO_CLASE` (si se define, hace falta para s
 `/entregas` y los grupos tienen que volver a subirlo (para eso está la entrega de Canvas). Con un
 disco persistente, apunta `ENTREGAS_DIR` a él.
 
-Para el profesorado: `entregas/ejemplos/entrega_ejemplo/` es una entrega que funciona (su
-`etl.py` llama a `datasets.py`, así que no se reparte). `entrenar_ejemplo.py` reentrena su modelo
-con los CSV de clase y `generar_muestra.py` regenera `muestra.csv`.
+Para probar: `entregas/ejemplos/entrega_ejemplo/` (`modelo.py` y `modelo.onnx`, una red densa
+sobre desplazamientos) y `entregas/ejemplos/cnn_imagenes/` (`modelo.py` y `modelo.onnx`, una CNN
+que pinta cada dibujo en una imagen de 28 x 28 con numpy; `entrenar_cnn.py` la entrena en PyTorch
+y la exporta a ONNX). Se suben esos dos archivos con etl.py vacío. Para el profesorado:
+`entregas/ejemplos/etl_profesorado.py` es una ETL que llama a `datasets.py` (la usan los tests;
+no se puede subir), `entrenar_ejemplo.py` reentrena la red densa con los CSV de clase y
+`generar_muestra.py` regenera `muestra.csv`.
+
+En Linux (Render), las ejecuciones salen de un proceso que ya tiene cargadas numpy, pandas,
+sklearn y onnxruntime y se clona para cada una, con los mismos límites y el mismo aislamiento.
+Así cada predicción no paga el arranque de Python. Si ese proceso falla, se vuelve solo al
+subproceso normal; `ENTREGAS_PRECARGA=0` lo desactiva.
 
 ## Dentro de VR
 1. **Gatillo** mantenido: dibuja un número (la pizarra con cuadrícula es solo referencia).

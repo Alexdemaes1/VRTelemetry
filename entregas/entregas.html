@@ -21,6 +21,7 @@
   .downloads a:hover{background:#2b3d5c} .downloads a.doc{background:#1f5fae;border-color:#2f78d0}
   label{display:block;font-weight:600;margin:12px 0 4px;font-size:.9rem}
   label .muted{font-weight:400}
+  label.check{font-weight:400;font-size:.86rem;display:flex;gap:6px;align-items:center;margin-top:6px;color:var(--muted)}
   input[type=text],input[type=password]{width:100%;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:1rem}
   #gafas{text-transform:uppercase;font-weight:700;letter-spacing:.04em}
   input[type=file]{max-width:100%;color:var(--muted);font-size:.88rem}
@@ -82,6 +83,7 @@
         </div>
         <label for="etl">etl.py <span class="muted">(Infraestructura; si no lo subís, se usa la ETL de referencia)</span></label>
         <input id="etl" type="file" accept=".py">
+        <label class="check" id="quitarEtlBox" hidden><input id="quitarEtl" type="checkbox"> Quitar el etl.py que subimos y usar la ETL de referencia</label>
         <label for="modelo">modelo.py</label>
         <input id="modelo" type="file" accept=".py">
         <label for="archivo">Archivo del modelo <span class="muted">(.joblib, .pkl o .onnx; solo uno)</span></label>
@@ -135,6 +137,8 @@ async function cargarConectadas() {
 
 function pintarEstado(e) {
   $('estadoId').textContent = e.device_id;
+  $('quitarEtlBox').hidden = !e.archivos_subidos.includes('etl.py');
+  if ($('quitarEtlBox').hidden) $('quitarEtl').checked = false;
   const activa = e.activa ? '<span class="pill ok">Modelo activo</span>' : '<span class="pill bad">Sin modelo activo</span>';
   const archivos = e.archivos_activos.length ? e.archivos_activos.map((a) => `<code>${esc(a)}</code>`).join(' ') : '<span class="muted">ninguno</span>';
   const etl = e.archivos_activos.includes('etl.py') ? 'la vuestra (etl.py)' : 'la de referencia';
@@ -203,6 +207,9 @@ $('form').addEventListener('submit', async (ev) => {
   if ($('etl').files[0]) fd.append('etl', $('etl').files[0]);
   if ($('modelo').files[0]) fd.append('modelo', $('modelo').files[0]);
   if ($('archivo').files[0]) fd.append('archivo_modelo', $('archivo').files[0]);
+  const quitarEtl = !$('quitarEtlBox').hidden && $('quitarEtl').checked;
+  if (quitarEtl && $('etl').files[0]) { $('msg').innerHTML = '<span class="bad">O subes un etl.py o lo quitas, no las dos cosas</span>'; return; }
+  if (quitarEtl) fd.append('quitar_etl', 'true');
   if ([...fd.keys()].length === 1) { $('msg').innerHTML = '<span class="bad">Elige al menos un archivo</span>'; return; }
   $('enviar').disabled = true;
   $('msg').innerHTML = '<span class="spinner"></span>Subiendo y probando con muestra.csv…';

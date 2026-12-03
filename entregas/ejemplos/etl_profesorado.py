@@ -1,7 +1,7 @@
-"""etl.py de la entrega de ejemplo. Solo para el profesorado: no se reparte.
+"""ETL del profesorado para los tests (se copia como etl.py). No se reparte ni se puede subir.
 
-Llama a datasets.py, la ETL de referencia, para probar la plataforma. Para usarla hay que
-copiar datasets.py (raíz del repositorio) junto a este archivo; los tests lo hacen solos.
+Llama a datasets.py, la ETL de referencia, que el servidor no deja importar desde /entregas.
+Los tests copian datasets.py junto a ella. Para probar en /entregas, dejad etl.py vacío.
 """
 import io
 

@@ -17,10 +17,12 @@ Variables de entorno opcionales:
   ENTREGAS_TIMEOUT    segundos de la comprobación al subir (120)
   PREDICCION_TIMEOUT  segundos de una predicción (30)
   ENTREGAS_MEM_MB     límite de memoria del subproceso en Linux (2048)
+  ENTREGAS_PRECARGA   0 para no usar el proceso precargado en Linux (por defecto se usa)
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import io
 import json
@@ -31,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -53,6 +56,7 @@ CODIGO_CLASE = os.environ.get("CODIGO_CLASE", "").strip()
 TIMEOUT_S = int(os.environ.get("ENTREGAS_TIMEOUT", "120"))
 TIMEOUT_PRED_S = int(os.environ.get("PREDICCION_TIMEOUT", "30"))
 MEM_MB = int(os.environ.get("ENTREGAS_MEM_MB", "2048"))
+USAR_PRECARGA = os.name == "posix" and hasattr(os, "fork") and os.environ.get("ENTREGAS_PRECARGA", "1") != "0"
 
 MAX_PY = 1024 * 1024
 MAX_MODELO = 60 * 1024 * 1024
@@ -148,6 +152,103 @@ def _fallo(orden: str, mensaje: str, detalle: str = "") -> dict:
             "etl": {}, "modelo": {}, "tiempos": {}, "salida_alumno": detalle}
 
 
+class _Precargado:
+    """Proceso "ejecutor.py precargado" con las librerías ya importadas (solo Linux).
+
+    Cada ejecución es un clon suyo (fork) con los mismos límites y guardián que el subproceso
+    normal, pero sin pagar otra vez el arranque de Python y de pandas, sklearn y onnxruntime.
+    Si algo falla, ejecutar() devuelve None y se usa el subproceso normal."""
+
+    MAX_FALLOS = 3
+
+    def __init__(self):
+        self.proceso: subprocess.Popen | None = None
+        self.cerrojo = threading.Lock()
+        self.fallos = 0
+
+    @staticmethod
+    def _linea(proceso: subprocess.Popen, limite: float) -> str:
+        import select
+        fd, datos, fin = proceso.stdout.fileno(), b"", time.monotonic() + limite
+        while not datos.endswith(b"\n"):
+            quedan = fin - time.monotonic()
+            if quedan <= 0 or not select.select([fd], [], [], quedan)[0]:
+                raise TimeoutError("el proceso precargado no contesta")
+            trozo = os.read(fd, 4096)
+            if not trozo:
+                raise EOFError("el proceso precargado ha terminado")
+            datos += trozo
+        return datos.decode("utf-8", "replace").strip()
+
+    def _arrancar(self) -> None:
+        tmp = tempfile.mkdtemp(prefix="xr_precarga_")
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp, "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp,
+               "PYTHONHASHSEED": "0", "PYTHONIOENCODING": "utf-8", "OMP_NUM_THREADS": "1",
+               "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "LOKY_MAX_CPU_COUNT": "1"}
+        proceso = subprocess.Popen([sys.executable, "-I", "-B", str(EJECUTOR), "precargado"], cwd=tmp, env=env,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        try:
+            if self._linea(proceso, 300) != "listo":
+                raise RuntimeError("respuesta inesperada al arrancar")
+        except Exception:
+            proceso.kill()
+            raise
+        self.proceso = proceso
+
+    def _parar(self) -> None:
+        if self.proceso is not None:
+            with contextlib.suppress(Exception):
+                self.proceso.kill()
+                self.proceso.wait(5)
+        self.proceso = None
+
+    def calentar(self) -> None:
+        with self.cerrojo:
+            try:
+                if self.proceso is None:
+                    self._arrancar()
+            except Exception as error:  # noqa: BLE001
+                self.fallos += 1
+                print(f"[entregas] no se pudo arrancar el proceso precargado: {error}", flush=True)
+
+    def ejecutar(self, args: list[str], cwd: Path, tmp: Path, segundos: int) -> dict | None:
+        if self.fallos >= self.MAX_FALLOS:
+            return None
+        with self.cerrojo:
+            try:
+                if self.proceso is None or self.proceso.poll() is not None:
+                    self._arrancar()
+                pedido = {"args": args, "cwd": str(cwd), "tmp": str(tmp), "segundos": segundos, "mem_mb": MEM_MB}
+                self.proceso.stdin.write((json.dumps(pedido) + "\n").encode("utf-8"))
+                self.proceso.stdin.flush()
+                respuesta = json.loads(self._linea(self.proceso, segundos + 30))
+                self.fallos = 0
+                return respuesta
+            except Exception as error:  # noqa: BLE001
+                self.fallos += 1
+                print(f"[entregas] proceso precargado: {type(error).__name__}: {error}; uso el subproceso normal",
+                      flush=True)
+                self._parar()
+                return None
+
+
+_precargado = _Precargado()
+if USAR_PRECARGA:
+    threading.Thread(target=_precargado.calentar, daemon=True).start()
+
+
+def _sin_informe(orden: str, codigo: int, error: str = "") -> dict:
+    motivo = "se quedó sin memoria o fue detenido" if codigo < 0 or "MemoryError" in error \
+        else f"terminó con código {codigo}"
+    return _fallo(orden, f"El proceso {motivo} sin dejar informe.", error)
+
+
+def _agotado(orden: str, segundos: int) -> dict:
+    return _fallo(orden, f"Tardó más de {segundos} s y se ha detenido. "
+                         "Revisa si hay bucles que no terminan o cálculos demasiado lentos.")
+
+
 def ejecutar(orden: str, carpeta: Path, csv_texto: str, referencia: dict[str, str] | None, segundos: int) -> dict:
     """Lanza ejecutor.py en un subproceso aislado y devuelve su informe."""
     with tempfile.TemporaryDirectory(prefix="xr_run_") as tmp:
@@ -169,19 +270,25 @@ def ejecutar(orden: str, carpeta: Path, csv_texto: str, referencia: dict[str, st
         if os.name == "nt":  # Windows necesita esta variable para arrancar Python
             env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
         t0 = time.time()
-        try:
-            proceso = subprocess.run(cmd, cwd=trabajo, env=env, capture_output=True, timeout=segundos,
-                                     preexec_fn=_limites(segundos) if os.name == "posix" else None)
-        except subprocess.TimeoutExpired:
-            return _fallo(orden, f"Tardó más de {segundos} s y se ha detenido. "
-                                 "Revisa si hay bucles que no terminan o cálculos demasiado lentos.")
-        informe = _leer_json(tmp / "informe.json")
-        if informe is None:
-            error = (proceso.stderr or b"").decode("utf-8", "replace")[-1500:]
-            motivo = "se quedó sin memoria o fue detenido" if proceso.returncode < 0 or "MemoryError" in error \
-                else f"terminó con código {proceso.returncode}"
-            return _fallo(orden, f"El proceso {motivo} sin dejar informe.", error)
+        clon = _precargado.ejecutar(cmd[4:], trabajo, tmp, segundos) if USAR_PRECARGA else None
+        if clon is not None:
+            if clon.get("agotado"):
+                return _agotado(orden, segundos)
+            informe = _leer_json(tmp / "informe.json")
+            if informe is None:
+                return _sin_informe(orden, int(clon.get("codigo", 1)))
+        else:
+            try:
+                proceso = subprocess.run(cmd, cwd=trabajo, env=env, capture_output=True, timeout=segundos,
+                                         preexec_fn=_limites(segundos) if os.name == "posix" else None)
+            except subprocess.TimeoutExpired:
+                return _agotado(orden, segundos)
+            informe = _leer_json(tmp / "informe.json")
+            if informe is None:
+                return _sin_informe(orden, proceso.returncode,
+                                    (proceso.stderr or b"").decode("utf-8", "replace")[-1500:])
     informe.setdefault("tiempos", {})["proceso_s"] = round(time.time() - t0, 2)
+    informe["tiempos"]["precargado"] = clon is not None
     return informe
 
 
@@ -372,9 +479,11 @@ async def _leer_subida(subido: UploadFile, limite: int, nombre: str) -> bytes:
 
 @router.post("/api/gafas/{device_id}")
 async def subir(device_id: str, codigo: str = Form(""), etl: UploadFile | None = File(None),
-                modelo: UploadFile | None = File(None), archivo_modelo: list[UploadFile] | None = File(None)):
+                modelo: UploadFile | None = File(None), archivo_modelo: list[UploadFile] | None = File(None),
+                quitar_etl: bool = Form(False)):
     """Sube etl.py, modelo.py y el archivo del modelo (cualquiera de ellos). Lo que no se sube
-    se mantiene de la subida anterior. Solo un archivo de modelo: el nuevo sustituye al viejo."""
+    se mantiene de la subida anterior. Solo un archivo de modelo: el nuevo sustituye al viejo.
+    quitar_etl borra el etl.py subido antes, para volver a la ETL de referencia."""
     device_id = _gafa(device_id)
     _comprobar_codigo(codigo)
     nuevos: dict[str, bytes] = {}
@@ -393,12 +502,16 @@ async def subir(device_id: str, codigo: str = Form(""), etl: UploadFile | None =
         if extension not in EXT_MODELO:
             raise HTTPException(400, f"El archivo del modelo tiene que ser {', '.join(EXT_MODELO)}")
         nuevos["modelo" + extension] = await _leer_subida(archivos_modelo[0], MAX_MODELO, "El modelo")
-    if not nuevos:
+    if quitar_etl and "etl.py" in nuevos:
+        raise HTTPException(400, "Has subido un etl.py y a la vez has pedido quitarlo: elige una de las dos cosas")
+    if not nuevos and not quitar_etl:
         raise HTTPException(400, "No has subido ningún archivo")
 
     carpeta = GAFAS / device_id
     borrador = carpeta / "borrador"
     borrador.mkdir(parents=True, exist_ok=True)
+    if quitar_etl:
+        (borrador / "etl.py").unlink(missing_ok=True)
     if any(n.startswith("modelo.") and n != "modelo.py" for n in nuevos):
         for viejo in borrador.iterdir():
             if viejo.suffix.lower() in EXT_MODELO:
@@ -416,7 +529,7 @@ async def subir(device_id: str, codigo: str = Form(""), etl: UploadFile | None =
         shutil.rmtree(activa, ignore_errors=True)
         nueva.rename(activa)
     estado = {"fecha": _ahora(), "ok": bool(informe.get("ok")), "activada": activar,
-              "subidos": sorted(nuevos), "informe": informe}
+              "subidos": sorted(nuevos) + (["etl.py quitado"] if quitar_etl else []), "informe": informe}
     _escribir_json(carpeta / "estado.json", estado)
     return JSONResponse(_estado(device_id))
 

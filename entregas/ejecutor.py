@@ -757,6 +757,86 @@ def _terminar(inf: Informe, cap: _Captura, t0: float, guardia: _Guardian | None)
     return inf.datos
 
 
+# ───────────────────────────── Proceso precargado (solo Linux) ─────────────────────────────
+# Arrancar Python y cargar pandas, sklearn y onnxruntime cuesta varios segundos en Render gratis.
+# servicio.py lanza una vez "ejecutor.py precargado", que importa esas librerías (sin código de
+# alumnos) y, por cada petición, se clona con fork(). El clon aplica los límites, instala el
+# guardián, ejecuta igual que main() y muere. El proceso precargado nunca ejecuta código de alumnos.
+PRECARGA = ("numpy", "pandas", "scipy", "scipy.ndimage", "scipy.signal", "scipy.interpolate", "scipy.spatial",
+            "sklearn", "sklearn.ensemble", "sklearn.neighbors", "sklearn.svm", "sklearn.linear_model",
+            "sklearn.neural_network", "sklearn.tree", "sklearn.pipeline", "sklearn.preprocessing",
+            "sklearn.decomposition", "joblib", "onnxruntime")
+
+
+def _hijo(pedido: dict) -> None:
+    """En el clon: sin acceso a la tubería del servidor, con límites y en su carpeta temporal."""
+    import resource
+    import signal
+
+    nulo = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(nulo, fd)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    os.setsid()
+    memoria = int(pedido["mem_mb"]) * 1024 * 1024
+    segundos = int(pedido["segundos"])
+    resource.setrlimit(resource.RLIMIT_AS, (memoria, memoria))
+    resource.setrlimit(resource.RLIMIT_CPU, (segundos + 5, segundos + 10))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (50 * 1024 * 1024, 50 * 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    tmp = pedido["tmp"]
+    os.environ.update(HOME=tmp, TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+    tempfile.tempdir = tmp
+    os.chdir(pedido["cwd"])
+    main(pedido["args"])
+
+
+def precargado() -> int:
+    """Bucle del proceso precargado: una petición JSON por línea en stdin, una respuesta por línea en stdout."""
+    import importlib
+    import signal
+
+    for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "LOKY_MAX_CPU_COUNT"):
+        os.environ.setdefault(variable, "1")
+    for modulo in PRECARGA:
+        with contextlib.suppress(Exception):
+            importlib.import_module(modulo)
+    salida = sys.stdout
+    salida.write("listo\n")
+    salida.flush()
+    for linea in sys.stdin:
+        try:
+            pedido = json.loads(linea)
+        except ValueError:
+            continue
+        salida.flush()
+        pid = os.fork()
+        if pid == 0:
+            codigo = 1
+            try:
+                _hijo(pedido)
+                codigo = 0
+            finally:
+                os._exit(codigo)
+        fin = time.monotonic() + int(pedido["segundos"])
+        agotado, estado = False, 0
+        while True:
+            hecho, estado = os.waitpid(pid, os.WNOHANG)
+            if hecho:
+                break
+            if time.monotonic() > fin:
+                agotado = True
+                for matar in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+                    with contextlib.suppress(OSError):
+                        matar()
+                _, estado = os.waitpid(pid, 0)
+                break
+            time.sleep(0.01)
+        salida.write(json.dumps({"agotado": agotado, "codigo": os.waitstatus_to_exitcode(estado)}) + "\n")
+        salida.flush()
+    return 0
+
+
 def main(argv=None) -> int:
     for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "LOKY_MAX_CPU_COUNT"):
         os.environ.setdefault(variable, "1")
@@ -781,4 +861,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(precargado() if sys.argv[1:] == ["precargado"] else main())

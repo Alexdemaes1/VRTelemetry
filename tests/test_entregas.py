@@ -6,6 +6,7 @@ python -I -B con ejecutor.py) a partir de una copia de la entrega de ejemplo.
 import csv
 import io
 import json
+import os
 import shutil
 import tempfile
 import time
@@ -23,6 +24,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 EJEMPLOS = RAIZ / "entregas" / "ejemplos"
 MUESTRA = EJEMPLOS / "muestra.csv"
 EJEMPLO = EJEMPLOS / "entrega_ejemplo"
+CNN = EJEMPLOS / "cnn_imagenes"
 TEXTO_MUESTRA = MUESTRA.read_text(encoding="utf-8")
 
 
@@ -66,13 +68,12 @@ def pedir_prediccion_en(filas, k_label):
 class Entrega:
     """Copia de la entrega de ejemplo (con datasets.py para su ETL) que cada prueba rompe a su manera."""
 
-    def __init__(self, raiz: Path, nombre: str, con_etl=True):
+    def __init__(self, raiz: Path, nombre: str, con_etl=True, origen=EJEMPLO):
         self.carpeta = raiz / nombre
-        shutil.copytree(EJEMPLO, self.carpeta, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(origen, self.carpeta, ignore=shutil.ignore_patterns("__pycache__", "entrenar_*.py"))
         if con_etl:
+            shutil.copyfile(EJEMPLOS / "etl_profesorado.py", self.carpeta / "etl.py")
             shutil.copyfile(RAIZ / "datasets.py", self.carpeta / "datasets.py")
-        else:
-            (self.carpeta / "etl.py").unlink()
 
     def sustituir(self, archivo, antes, despues):
         ruta = self.carpeta / archivo
@@ -243,6 +244,32 @@ class EnProceso(unittest.TestCase):
         pred = entrega.predecir(servicio.ventana_dibujo(filas, sesion)[0])
         self.assertIn(pred["modelo"].get("etiqueta"), ejecutor.ETIQUETAS, errores(pred))
 
+    def test_ejemplo_cnn_de_imagenes(self):
+        self.assertEqual(sorted(p.name for p in CNN.iterdir() if p.suffix in (".py", ".onnx")),
+                         ["entrenar_cnn.py", "modelo.onnx", "modelo.py"])
+        entrega = Entrega(self.tmp, "cnn", con_etl=False, origen=CNN)
+        informe = entrega.comprobar()
+        self.assertTrue(informe["ok"], errores(informe))
+        self.assertEqual(informe["modelo"]["dataset"], "posiciones")
+        self.assertGreater(informe["modelo"]["metricas"]["exactitud"], 60)
+        filas, sesion, _ = pedir_prediccion_en(filas_muestra(), 0)
+        pred = entrega.predecir(servicio.ventana_dibujo(filas, sesion)[0])
+        self.assertEqual(pred["modelo"].get("etiqueta"), informe["modelo"]["predicciones"][pred["modelo"]["drawing_id"]],
+                         errores(pred))
+
+    @unittest.skipUnless(hasattr(os, "fork"), "el proceso precargado solo se usa en Linux")
+    def test_proceso_precargado(self):
+        entrega = self.entrega("precargado")
+        with patch.object(servicio, "USAR_PRECARGA", True):
+            informe = entrega.comprobar()
+            self.assertTrue(informe["ok"], errores(informe))
+            self.assertTrue(informe["tiempos"]["precargado"])
+            lento = self.entrega("precargado_bucle").sustituir(
+                "etl.py", "    resultado = build_datasets(", "    while True:\n        pass\n    resultado = build_datasets(")
+            self.assertTrue(any("más de 5 s" in e for e in errores(lento.comprobar(segundos=5))))
+            otra = entrega.comprobar()               # el proceso precargado sigue vivo tras el bucle
+            self.assertTrue(otra["ok"] and otra["tiempos"]["precargado"], errores(otra))
+
     def test_import_de_tensorflow(self):
         informe = self.entrega("tensorflow").sustituir("modelo.py", "import numpy as np\n",
                                                        "import numpy as np\nimport tensorflow as tf\n").comprobar()
@@ -406,6 +433,18 @@ class Api(unittest.TestCase):
         self.assertEqual(self.subir(gafas="../T1", modelo=("modelo.py", b"")).status_code, 404)
         self.assertEqual(self.subir(gafas="T 1", modelo=("modelo.py", b"")).status_code, 400)
         self.assertEqual(self.subir(etl=("etl.txt", b"")).status_code, 400)
+
+    def test_quitar_etl_vuelve_a_la_referencia(self):
+        self.assertTrue(self.subir_ejemplo().json()["activada"])
+        con_etl = self.subir(etl=("etl.py", (EJEMPLOS / "etl_profesorado.py").read_bytes())).json()
+        self.assertFalse(con_etl["activada"])            # importa datasets.py: no está permitido
+        self.assertIn("etl.py", con_etl["archivos_subidos"])
+        self.assertTrue(any("import datasets" in e for e in errores(con_etl["informe"])))
+        sin_etl = self.cliente.post("/api/gafas/T1", data={"quitar_etl": "true"}).json()
+        self.assertTrue(sin_etl["activada"], errores(sin_etl["informe"]))
+        self.assertNotIn("etl.py", sin_etl["archivos_subidos"])
+        ambas = self.cliente.post("/api/gafas/T1", data={"quitar_etl": "true"}, files=[("etl", ("etl.py", b"x=1"))])
+        self.assertEqual(ambas.status_code, 400)
 
     def test_codigo_de_clase_y_quitar(self):
         with patch.object(servicio, "CODIGO_CLASE", "secreto"):
